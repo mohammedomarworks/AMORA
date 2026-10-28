@@ -10,6 +10,7 @@ final class WakeWordV1Tests: XCTestCase {
     private var wakeService: WakeWordService!
     private var voiceService: VoiceCommandService!
     private var assistant: AssistantManager!
+    private var assistantPresentationCount = 0
 
     override func setUp() async throws {
         try await super.setUp()
@@ -18,7 +19,10 @@ final class WakeWordV1Tests: XCTestCase {
         mockSpeechEngine = MockSpeechEngine(permissionState: .authorized)
         assistant = AssistantManager(provider: UnavailableAIProvider(kind: .local), providerIsInjected: true)
         voiceService = VoiceCommandService(engine: mockSpeechEngine, assistant: assistant)
-        wakeService = WakeWordService(engine: mockWakeEngine)
+        assistantPresentationCount = 0
+        wakeService = WakeWordService(engine: mockWakeEngine, presentAssistant: { [weak self] in
+            self?.assistantPresentationCount += 1
+        })
 
         // Connect the test instances together
         wakeService.onWakeWordActivated = { [weak voiceService] res in
@@ -88,6 +92,19 @@ final class WakeWordV1Tests: XCTestCase {
         XCTAssertFalse(wakeService.isCapturingAudio)
     }
 
+    func testFailedWakeEngineInitializationIsReportedAsFailed() {
+        mockWakeEngine.shouldThrowOnStart = WakeWordError.microphoneUnavailable
+        AppState.shared.settings.wakeWordEnabled = true
+        wakeService.startIfEnabled()
+
+        guard case .failed(let message) = wakeService.state else {
+            XCTFail("Expected failed state, got \(wakeService.state)")
+            return
+        }
+        XCTAssertTrue(message.contains("microphone"))
+        XCTAssertFalse(wakeService.isCapturingAudio)
+    }
+
     // MARK: - 2. Wake Word Detection & Voice Command Handoff
 
     func testWakeWordDetectionTriggersListeningAndUpdatesMascot() async {
@@ -97,6 +114,7 @@ final class WakeWordV1Tests: XCTestCase {
 
         // Simulate wake word detection "AMORA"
         mockWakeEngine.simulateWakeWordDetected(wakePhrase: "AMORA", confidence: 0.95)
+        XCTAssertEqual(assistantPresentationCount, 1, "A wake event must reveal the assistant without another click.")
 
         // Should pause wake engine during active voice session
         XCTAssertTrue(mockWakeEngine.wasPauseCalled)
@@ -221,6 +239,34 @@ final class WakeWordV1Tests: XCTestCase {
         }
     }
 
+    func testFinalWakePhraseRestartsRecognitionForLaterCommand() async {
+        await voiceService.startListening(initialBuffers: [], isWakeWordActivation: true)
+        mockSpeechEngine.simulateFinalResult("Amora")
+
+        XCTAssertTrue(voiceService.isListening)
+        XCTAssertTrue(voiceService.isWakeWordActivation)
+        XCTAssertTrue(mockSpeechEngine.wasStartCalled)
+
+        mockSpeechEngine.simulateFinalResult("Amora, set a timer for ten minutes")
+        guard case .processing(let transcript) = voiceService.state else {
+            XCTFail("Expected processing state after the command, got \(voiceService.state)")
+            return
+        }
+        XCTAssertEqual(transcript, "set a timer for ten minutes")
+    }
+
+    func testDuplicateFinalRecognitionDoesNotSubmitTwice() async {
+        await voiceService.startListening(initialBuffers: [], isWakeWordActivation: true)
+        mockSpeechEngine.simulateFinalResult("Amora, set a timer for ten minutes")
+        guard case .processing(let transcript) = voiceService.state else {
+            XCTFail("Expected processing state, got \(voiceService.state)")
+            return
+        }
+
+        mockSpeechEngine.simulateFinalResult("Amora, set a timer for ten minutes")
+        XCTAssertEqual(voiceService.state, .processing(transcript: transcript))
+    }
+
     // MARK: - 5. Automatic Return to Standby Lifecycle
 
     func testReturnToStandbyAfterVoiceCommandCancelled() async {
@@ -315,33 +361,31 @@ final class WakeWordV1Tests: XCTestCase {
 
     // MARK: - 8. Porcupine Engine Configuration Checks
 
-    func testPorcupineUnconfiguredThrowsInformativeError() {
+    func testPorcupineWithoutLinkedRuntimeReportsUnavailable() {
         let porcupine = PorcupineWakeWordEngine(accessKey: "", keywordPath: nil)
         XCTAssertFalse(porcupine.isAvailable)
 
         XCTAssertThrowsError(try porcupine.start(onWakeWordDetected: { _ in }, onError: { _ in })) { error in
             guard let wakeError = error as? WakeWordError,
-                  case .porcupineUnconfigured(let msg) = wakeError else {
-                XCTFail("Expected .porcupineUnconfigured error, got \(error)")
+                  case .engineNotAvailable(let msg) = wakeError else {
+                XCTFail("Expected .engineNotAvailable error, got \(error)")
                 return
             }
-            XCTAssertTrue(msg.contains("AccessKey is missing"))
-            XCTAssertTrue(msg.contains("console.picovoice.ai"))
+            XCTAssertTrue(msg.contains("runtime is not included"))
         }
     }
 
-    func testPorcupineMissingModelThrowsInformativeError() {
+    func testPorcupineCredentialsDoNotPretendToStartDetector() {
         let porcupine = PorcupineWakeWordEngine(accessKey: "test-valid-key", keywordPath: "/nonexistent/amora.ppn")
-        XCTAssertTrue(porcupine.isAvailable)
+        XCTAssertFalse(porcupine.isAvailable)
 
         XCTAssertThrowsError(try porcupine.start(onWakeWordDetected: { _ in }, onError: { _ in })) { error in
             guard let wakeError = error as? WakeWordError,
-                  case .porcupineModelMissing(let msg) = wakeError else {
-                XCTFail("Expected .porcupineModelMissing error, got \(error)")
+                  case .engineNotAvailable(let msg) = wakeError else {
+                XCTFail("Expected .engineNotAvailable error, got \(error)")
                 return
             }
-            XCTAssertTrue(msg.contains(".ppn model file not found"))
-            XCTAssertTrue(msg.contains("Native On-Device"))
+            XCTAssertTrue(msg.contains("runtime is not included"))
         }
     }
 
@@ -351,7 +395,7 @@ final class WakeWordV1Tests: XCTestCase {
         let native = NativeAcousticWakeWordEngine()
         XCTAssertTrue(native.isAvailable)
         XCTAssertEqual(native.wakePhrase, "AMORA")
-        XCTAssertEqual(native.engineName, "Native Acoustic (On-Device)")
+        XCTAssertEqual(native.engineName, "Native Acoustic (Experimental)")
     }
 
     func testNativeAcousticSilenceDoesNotTriggerWakeWord() {

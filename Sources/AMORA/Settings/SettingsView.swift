@@ -1022,7 +1022,7 @@ public struct SettingsView: View {
                 title: "Hands-Free Wake Word",
                 description: "Activate voice listening hands-free simply by saying \"AMORA\"."
             ) {
-                VStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 14) {
                     SettingsRow(
                         title: "Enable Wake Word (\"AMORA\")",
                         subtitle: "Listens for the keyword 'AMORA' to activate voice commands automatically.",
@@ -1049,8 +1049,9 @@ public struct SettingsView: View {
                                 Text(WakeWordService.shared.state.userFacingDescription)
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Spacer()
+                            Spacer(minLength: 8)
 
                             if case .standby = WakeWordService.shared.state {
                                 Button {
@@ -1088,67 +1089,40 @@ public struct SettingsView: View {
                                 }
                             }
                             .labelsHidden()
-                            .pickerStyle(.segmented)
+                            .pickerStyle(.menu)
+                            .frame(maxWidth: .infinity, alignment: .leading)
 
                             if settings.wakeWordEngineKind == WakeWordEngineKind.nativeAcoustic.rawValue {
-                                Text("Runs completely on-device using native acoustic processing. Zero network traffic and no third-party accounts required.")
+                                Text("Audio stays on this Mac. This experimental acoustic heuristic is not a trained keyword model, so missed and false activations are possible.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             } else {
-                                Text("Uses Picovoice Porcupine keyword spotting. Requires a free AccessKey and trained .ppn keyword model.")
+                                Text("Porcupine is not available in this build because its runtime is not linked. AccessKey and model fields alone cannot enable detection.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
                         }
 
-                        // Porcupine Configuration Fields
-                        if settings.wakeWordEngineKind == WakeWordEngineKind.porcupine.rawValue {
+                        if settings.wakeWordEngineKind == WakeWordEngineKind.nativeAcoustic.rawValue {
                             Divider()
 
-                            VStack(alignment: .leading, spacing: 10) {
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Picovoice AccessKey")
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text("Detection Sensitivity")
+                                        .font(.subheadline)
+                                    Spacer()
+                                    Text(String(format: "%.0f%%", settings.wakeWordSensitivity * 100))
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
-                                    SecureField("Paste Picovoice AccessKey", text: $settings.porcupineAccessKey)
-                                        .textFieldStyle(.roundedBorder)
                                 }
-
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text("Custom Keyword Model Path (.ppn)")
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                    TextField("/path/to/Amora_mac.ppn", text: $settings.porcupineKeywordPath)
-                                        .textFieldStyle(.roundedBorder)
-                                }
-
-                                Button {
-                                    if let url = URL(string: "https://console.picovoice.ai/") {
-                                        NSWorkspace.shared.open(url)
-                                    }
-                                } label: {
-                                    Label("Get Free AccessKey & Train 'AMORA' Model", systemImage: "arrow.up.right.square")
-                                }
-                                .buttonStyle(.amoraPill)
-                            }
-                        }
-
-                        Divider()
-
-                        // Sensitivity
-                        VStack(alignment: .leading, spacing: 4) {
-                            HStack {
-                                Text("Detection Sensitivity")
-                                    .font(.subheadline)
-                                Spacer()
-                                Text(String(format: "%.0f%%", settings.wakeWordSensitivity * 100))
+                                Slider(value: $settings.wakeWordSensitivity, in: 0.1...1.0, step: 0.05)
+                                Text("Higher sensitivity lowers the native detector's speech and syllable thresholds.")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            Slider(value: $settings.wakeWordSensitivity, in: 0.1...1.0, step: 0.05)
-                            Text("Higher sensitivity triggers more easily; lower sensitivity resists ambient background noise.")
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
                         }
                     }
                 }

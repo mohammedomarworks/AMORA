@@ -13,7 +13,9 @@ final class WakeWordService {
 
     var eventSink: any AmoraEventSinking
     var onWakeWordActivated: (@MainActor (WakeWordDetectionResult) async -> Void)?
+    var presentAssistant: @MainActor () -> Void
     private var isManuallyPaused: Bool = false
+    private var wakeWordWasEnabled: Bool = false
 
     var isStandby: Bool {
         if case .standby = state { return true }
@@ -27,10 +29,12 @@ final class WakeWordService {
     init(
         engine: (any AmoraWakeWordEngine)? = nil,
         eventSink: any AmoraEventSinking = MacOSAmoraEventSink(),
-        onWakeWordActivated: (@MainActor (WakeWordDetectionResult) async -> Void)? = nil
+        onWakeWordActivated: (@MainActor (WakeWordDetectionResult) async -> Void)? = nil,
+        presentAssistant: (@MainActor () -> Void)? = nil
     ) {
         self.activeEngine = engine ?? NativeAcousticWakeWordEngine()
         self.eventSink = eventSink
+        self.presentAssistant = presentAssistant ?? { WindowManager.shared.expandIsland() }
         self.onWakeWordActivated = onWakeWordActivated ?? { result in
             await VoiceCommandService.shared.startListening(
                 initialBuffers: result.bufferedAudio,
@@ -41,17 +45,19 @@ final class WakeWordService {
 
     func configure(engine: any AmoraWakeWordEngine) {
         let wasRunning = isStandby
+        let shouldRestart = wasRunning || (wakeWordWasEnabled && !isManuallyPaused)
         if wasRunning {
             activeEngine.stop()
         }
         self.activeEngine = engine
-        if wasRunning {
+        if shouldRestart {
             startIfEnabled()
         }
     }
 
     func startIfEnabled() {
         let settings = AppState.shared.settings
+        wakeWordWasEnabled = settings.wakeWordEnabled
         guard settings.wakeWordEnabled else {
             stop()
             return
@@ -79,6 +85,8 @@ final class WakeWordService {
             return
         }
 
+        activeEngine.sensitivity = settings.wakeWordSensitivity
+
         do {
             try activeEngine.start(
                 onWakeWordDetected: { [weak self] result in
@@ -88,9 +96,17 @@ final class WakeWordService {
                     self?.handleError(error)
                 }
             )
+            guard activeEngine.isListening else {
+                let reason = "\(activeEngine.engineName) returned without starting microphone capture."
+                activeEngine.stop()
+                state = .unavailable(reason: reason)
+                lastErrorMessage = reason
+                return
+            }
             state = .standby(engineName: activeEngine.engineName)
             lastErrorMessage = nil
         } catch {
+            activeEngine.stop()
             state = .failed(message: error.localizedDescription)
             lastErrorMessage = error.localizedDescription
             eventSink.emit(.aiFailed)
@@ -101,6 +117,7 @@ final class WakeWordService {
         activeEngine.stop()
         state = .disabled
         isManuallyPaused = false
+        wakeWordWasEnabled = false
     }
 
     func pause() {
@@ -128,6 +145,9 @@ final class WakeWordService {
         lastDetectionTime = result.timestamp
         state = .detecting(timestamp: result.timestamp)
 
+        // Reveal the existing island window before handing audio to speech recognition.
+        // The default uses WindowManager's existing presentation path.
+        presentAssistant()
         AppState.shared.stateManager.transition(to: .listening)
         AMORARobot.shared.updateExpression(for: .listening)
 
@@ -166,7 +186,13 @@ final class WakeWordService {
     }
 
     func handleError(_ error: Error) {
+        activeEngine.stop()
         state = .failed(message: error.localizedDescription)
         lastErrorMessage = error.localizedDescription
+        eventSink.emit(.aiFailed)
+    }
+
+    func updateSensitivity(_ sensitivity: Double) {
+        activeEngine.sensitivity = sensitivity
     }
 }

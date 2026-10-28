@@ -33,6 +33,7 @@ final class VoiceCommandService {
     private var feedbackResetTask: Task<Void, Never>?
     private var hasSubmittedCurrentSession: Bool = false
     private var activeSubmissionTask: Task<String, Never>?
+    private var recognitionGeneration: UInt = 0
 
     var isListening: Bool {
         if case .listening = state { return true }
@@ -67,6 +68,8 @@ final class VoiceCommandService {
         isWakeWordActivation: Bool
     ) async {
         guard !isListening && !isProcessing else { return }
+        recognitionGeneration &+= 1
+        let generation = recognitionGeneration
         self.isWakeWordActivation = isWakeWordActivation
         feedbackResetTask?.cancel()
         feedbackResetTask = nil
@@ -120,18 +123,10 @@ final class VoiceCommandService {
             try engine.startListening(
                 preferOnDevice: preferOnDevice,
                 initialBuffers: initialBuffers,
-                onPartialResult: { [weak self] partial in
-                    self?.handlePartialResult(partial)
-                },
-                onFinalResult: { [weak self] final in
-                    self?.handleFinalResult(final)
-                },
-                onAudioLevel: { [weak self] level in
-                    self?.handleAudioLevel(level)
-                },
-                onError: { [weak self] error in
-                    self?.handleError(error)
-                }
+                onPartialResult: partialHandler(for: generation),
+                onFinalResult: finalHandler(for: generation),
+                onAudioLevel: audioLevelHandler(for: generation),
+                onError: errorHandler(for: generation)
             )
 
             isEngineOnDevice = engine.supportsOnDeviceRecognition && preferOnDevice
@@ -169,6 +164,7 @@ final class VoiceCommandService {
         maxSessionTask = nil
 
         engine.stopListening()
+        recognitionGeneration &+= 1
 
         if processed.isEmpty {
             state = .ready
@@ -182,6 +178,7 @@ final class VoiceCommandService {
     }
 
     func cancelListening() {
+        recognitionGeneration &+= 1
         if isListening {
             decrementListeningCount()
         }
@@ -221,6 +218,7 @@ final class VoiceCommandService {
     }
 
     func handleFinalResult(_ final: String) {
+        guard isListening, !hasSubmittedCurrentSession else { return }
         silenceTask?.cancel()
         silenceTask = nil
         maxSessionTask?.cancel()
@@ -232,15 +230,57 @@ final class VoiceCommandService {
         }
         let processed = isWakeWordActivation ? Self.stripLeadingWakeWord(from: currentTranscript) : currentTranscript
         if isWakeWordActivation && processed.isEmpty {
-            decrementListeningCount()
             engine.stopListening()
-            state = .ready
-            isWakeWordActivation = false
-            PersonalityEngine.shared.restoreAmbientState()
-            onVoiceSessionEnded?()
+            // Speech can finalize the wake phrase by itself. Open a fresh recognition
+            // request while preserving the active wake session so the next utterance
+            // after a pause is still captured automatically.
+            do {
+                recognitionGeneration &+= 1
+                let generation = recognitionGeneration
+                try engine.startListening(
+                    preferOnDevice: AppState.shared.settings.preferOnDeviceRecognition,
+                    initialBuffers: [],
+                    onPartialResult: partialHandler(for: generation),
+                    onFinalResult: finalHandler(for: generation),
+                    onAudioLevel: audioLevelHandler(for: generation),
+                    onError: errorHandler(for: generation)
+                )
+                state = .listening(audioLevel: audioLevel, partialTranscript: "")
+                startMaxSessionTimer()
+            } catch {
+                handleError(error)
+            }
             return
         }
         submitUtterance(currentTranscript)
+    }
+
+    private func partialHandler(for generation: UInt) -> @MainActor (String) -> Void {
+        { [weak self] partial in
+            guard let self, self.recognitionGeneration == generation else { return }
+            self.handlePartialResult(partial)
+        }
+    }
+
+    private func finalHandler(for generation: UInt) -> @MainActor (String) -> Void {
+        { [weak self] final in
+            guard let self, self.recognitionGeneration == generation else { return }
+            self.handleFinalResult(final)
+        }
+    }
+
+    private func audioLevelHandler(for generation: UInt) -> @MainActor (Float) -> Void {
+        { [weak self] level in
+            guard let self, self.recognitionGeneration == generation else { return }
+            self.handleAudioLevel(level)
+        }
+    }
+
+    private func errorHandler(for generation: UInt) -> @MainActor (Error) -> Void {
+        { [weak self] error in
+            guard let self, self.recognitionGeneration == generation else { return }
+            self.handleError(error)
+        }
     }
 
     func handleAudioLevel(_ level: Float) {
@@ -259,6 +299,7 @@ final class VoiceCommandService {
         }
 
         guard isListening else { return }
+        recognitionGeneration &+= 1
         decrementListeningCount()
         isWakeWordActivation = false
         silenceTask?.cancel()
@@ -329,6 +370,7 @@ final class VoiceCommandService {
 
         guard !hasSubmittedCurrentSession else { return }
         hasSubmittedCurrentSession = true
+        recognitionGeneration &+= 1
         isWakeWordActivation = false
 
         state = .processing(transcript: processed)

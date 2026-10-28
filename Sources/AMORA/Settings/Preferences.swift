@@ -63,7 +63,12 @@ final class SettingsStore {
             updateWakeWordEngine()
         }
     }
-    var wakeWordSensitivity: Double = 0.7
+    var wakeWordSensitivity: Double = 0.7 {
+        didSet {
+            guard !isLoadingSettings else { return }
+            WakeWordService.shared.updateSensitivity(wakeWordSensitivity)
+        }
+    }
     var porcupineAccessKey: String = "" {
         didSet {
             guard !isLoadingSettings else { return }

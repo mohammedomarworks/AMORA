@@ -54,9 +54,9 @@ enum WakeWordEngineKind: String, CaseIterable, Codable, Sendable {
     var displayName: String {
         switch self {
         case .nativeAcoustic:
-            return "Native On-Device (Recommended, Private)"
+            return "Native Acoustic (Experimental, On-Device)"
         case .porcupine:
-            return "Picovoice Porcupine (AccessKey Required)"
+            return "Picovoice Porcupine (Unavailable in This Build)"
         }
     }
 
