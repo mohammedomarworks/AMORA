@@ -17,11 +17,13 @@ def main():
     parser.add_argument("--label", choices=("positive", "negative"), required=True)
     parser.add_argument("--category", required=True, help="speech, music, silence, environmental, household, etc.")
     parser.add_argument("--source", required=True)
+    parser.add_argument("--source-url", required=True, help="Exact source page or source-asset URL")
+    parser.add_argument("--attribution", required=True)
     parser.add_argument("--license", required=True)
     parser.add_argument("--license-url", required=True)
     parser.add_argument("--license-reviewed", choices=("yes", "no"), default="no")
     parser.add_argument("--speaker-depth", type=int, default=1,
-                        help="Number of path components below root that form a disjoint speaker/group ID; 0 makes each file its own group")
+                        help="Number of path components below root that form a disjoint source_group_id; 0 groups each file separately")
     parser.add_argument("--speaker-regex", help="Optional regex applied to each filename; capture group 1 is the speaker/group ID")
     parser.add_argument("--event-start-seconds", type=float, default=0.0)
     args = parser.parse_args()
@@ -37,7 +39,7 @@ def main():
     if not files:
         raise ValueError("No supported audio files found under %s" % root)
     output.parent.mkdir(parents=True, exist_ok=True)
-    fields = ["path", "label", "category", "speaker_id", "source", "license", "license_url", "license_reviewed", "event_start_seconds"]
+    fields = ["path", "label", "category", "speaker_id", "source_group_id", "source", "source_url", "source_asset_id", "attribution", "license", "license_url", "license_reviewed", "event_start_seconds"]
     with output.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
@@ -47,18 +49,25 @@ def main():
                 match = re.search(args.speaker_regex, path.name)
                 if not match or not match.groups():
                     raise ValueError("speaker regex must match and contain capture group 1: %s" % path.name)
-                speaker_id = "group:%s" % match.group(1)
+                speaker_id = match.group(1)
+                source_group_id = "speaker:%s" % speaker_id
             elif args.speaker_depth == 0:
-                speaker_id = "file:%s" % relative.as_posix()
+                speaker_id = ""
+                source_group_id = "source:%s" % relative.as_posix()
             else:
                 group = relative.parts[:args.speaker_depth]
-                speaker_id = "group:%s" % "/".join(group)
+                speaker_id = ""
+                source_group_id = "source:%s" % "/".join(group)
             writer.writerow({
                 "path": os.path.relpath(str(path), str(output.parent)),
                 "label": args.label,
                 "category": args.category,
                 "speaker_id": speaker_id,
+                "source_group_id": source_group_id,
                 "source": args.source,
+                "source_url": args.source_url,
+                "source_asset_id": relative.as_posix(),
+                "attribution": args.attribution,
                 "license": args.license,
                 "license_url": args.license_url,
                 "license_reviewed": args.license_reviewed,

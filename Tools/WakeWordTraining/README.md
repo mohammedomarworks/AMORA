@@ -1,6 +1,6 @@
 # AMORA Wake Word Training
 
-This folder is a reproducible training and evaluation project for an **untrained, custom AMORA keyword model**. It trains a compact CNN from scratch on mono 16 kHz audio features. It does not use openWakeWord code or pretrained wake-word weights, and it does not bundle downloaded TTS voices or audio. No trained model or performance result is included yet.
+This folder is a reproducible training and evaluation project for a **custom AMORA keyword model**. It trains a compact CNN from scratch on mono 16 kHz audio features. It does not use openWakeWord code or pretrained wake-word weights, and it does not bundle downloaded TTS voices or audio. A retained experimental MPS run is stored under `artifacts/amora-bm-daniel-v1-f877fbfa3de9-mps-20261030T0250/`; its measured synthetic-voice validation/test gap is documented in [ROADMAP.md](ROADMAP.md). It is not production validated.
 
 The preferred deployment target is Core ML, using the macOS system runtime. Core ML Tools 8.3.0 documents PyTorch 2.7 support, and the exported ML Program targets macOS 13; the existing Swift package declares macOS 14, so the minimum OS target is compatible. This compatibility is a source-level assessment only until conversion and inference actually run. The Core ML package classifies fixed log-mel windows; it does not include the waveform-to-log-mel frontend. A later Swift integration must implement that frontend and verify feature and model equivalence before bundling it. This directory does not change the production wake-word detector.
 
@@ -22,7 +22,25 @@ Top-level dependencies are pinned in `requirements.txt` and `pyproject.toml`; pi
 
 ## Prepare licensed audio
 
-No audio assets or voice models are bundled. Before using an audio source, check the source's current terms and the rights for the particular voice/recording. The pipeline requires an operator-reviewed license identifier and an HTTPS provenance/license URL for every manifest row. That flag records a human review; it is not an automated legal determination.
+No audio assets or voice models are bundled. Before using an audio source, check the source's current terms and the rights for the particular voice/recording. The pipeline requires an operator-reviewed license identifier and source provenance for every manifest row. Third-party sources use HTTPS provenance/license URLs; participant recordings use opaque `local-consent://` references that point to the local-only consent ledger. That flag records a human review; it is not an automated legal determination.
+
+### Local human recording
+
+For consented participant recordings, use the local recorder and ingest CLI rather than editing manifest CSVs. See [HUMAN_POSITIVE_COLLECTION.md](HUMAN_POSITIVE_COLLECTION.md) for collection and review details.
+
+```sh
+# Optional microphone dependency; recordings remain local.
+python -m pip install sounddevice
+python -m amora_wakeword.record_human --label positive --phrase AMORA --clips 10
+
+# After reviewing and approving the recorded takes, create a new manifest.
+python -m amora_wakeword.ingest_human_recordings \
+  --base-manifest data/manifest.csv \
+  --recording-root data/human-recordings \
+  --output data/manifest-with-human-v1.csv
+```
+
+The recorder requires separate recording, local evaluation, and model-training consent; external sharing is asked separately. It writes pseudonymous consent/provenance sidecars and checksums. The manifest builder refuses to overwrite an existing manifest and assigns every take/session from one speaker to a single split. Audio and the local consent ledger remain under ignored `data/`.
 
 ### Positive examples
 
@@ -46,14 +64,14 @@ def synthesize(text, voice_id, output_path, rate, pitch, seed):
     ...
 ```
 
-Create a local `data/voices.json` with permitted voice IDs, unique speaker IDs, source URL, voice license, license URL, and a human-reviewed flag. The recommended initial Kokoro subset is below. Use one `speaker_id` per voice and record the exact snapshot revision in each source field. The adapter supports rate changes and seeded synthesis; Kokoro does not expose pitch shifting, so use `--pitches=0`. Listen to a sample from every voice and confirm it says “AMORA”. The scripts report exact duplicates; they do not guarantee nominal variants are acoustically distinct.
+Create a local `data/voices.json` with permitted voice IDs, a stable `source_group_id`, source URL, voice license, license URL, and a human-reviewed flag. TTS voice identifiers are not human speaker IDs: generated manifest rows leave `speaker_id` blank and group by TTS voice in `source_group_id`. Record the exact snapshot revision in each source field. The adapter supports rate changes and seeded synthesis; Kokoro does not expose pitch shifting, so use `--pitches=0`. Listen to a sample from every voice and confirm it says “AMORA”. The scripts report exact duplicates; they do not guarantee nominal variants are acoustically distinct.
 
 ```json
 [
-  {"voice_id":"af_sarah","speaker_id":"kokoro-v1-af_sarah-70bb171","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"},
-  {"voice_id":"am_adam","speaker_id":"kokoro-v1-am_adam-70bb171","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"},
-  {"voice_id":"bf_emma","speaker_id":"kokoro-v1-bf_emma-70bb171","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"},
-  {"voice_id":"bm_george","speaker_id":"kokoro-v1-bm_george-70bb171","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"}
+  {"voice_id":"af_sarah","source_group_id":"kokoro-voice:af_sarah","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"},
+  {"voice_id":"am_adam","source_group_id":"kokoro-voice:am_adam","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"},
+  {"voice_id":"bf_emma","source_group_id":"kokoro-voice:bf_emma","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"},
+  {"voice_id":"bm_george","source_group_id":"kokoro-voice:bm_george","source":"hexgrad/Kokoro-82M; revision 70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license":"Apache-2.0 (upstream model card; see DATASETS_AND_LICENSES.md)","license_url":"https://huggingface.co/hexgrad/Kokoro-82M","tts_engine":"Kokoro","tts_engine_version":"0.9.4","tts_model_revision":"70bb171837b48bc81a57a8f5d63ea1e655c54ab6","license_reviewed":"yes"}
 ]
 ```
 
@@ -69,6 +87,65 @@ python -m amora_wakeword.synthesize_positives \
 Optional consent-based personalization: record only when the speaker is actively participating and has agreed to local use. Keep the recording in ignored `data/`, assign a unique speaker ID, record its source/permission and terms, and do not upload it to Colab or any provider unless that person explicitly consents. No microphone recorder or automatic upload is included.
 
 ### Negative examples
+
+#### Curated MUSAN source subsets (Stage 2B)
+
+`amora_wakeword.fetch_musan_subset` is the resumable subset route for
+`corypaik/musan`. It is pinned to dataset revision
+`76f9882cfa4475efe11508ac9aa32722f84ca5b7`, obtains individual noise assets via
+the dataset-server rows API, and downloads only explicitly selected Parquet
+shards for music/speech (the viewer's Parquet scan limit rejects those
+configurations). Install the two bounded preparation dependencies with
+`python -m pip install -r data-requirements.txt`. Review the actual copied
+`data/ambient-manifests/licenses/corypaik-musan/<revision>/` source maps before
+use. The script admits only exact source/config pairs it recognizes; mixed or
+ambiguous FMA entries are excluded. Do not treat the mirror's overall CC BY
+badge as an individual source license.
+
+Example (uses disk/cache under ignored `data/` and may fetch several GB):
+
+```sh
+python -m pip install -r data-requirements.txt
+python -m amora_wakeword.fetch_musan_subset \
+  --noise-hours 6 --music-hours 4 --speech-hours 5 \
+  --music-shards 9 --speech-shards 1
+```
+
+Noise is segmented into non-overlapping 30-second clips; recorded segments at
+or below -35 dBFS RMS are categorized as `quiet` (not generated silence).
+Explicit SoundBible source titles identify
+household recordings such as a dishwasher, phone, door, and cooking; the rest
+remain `environmental`. `speech` is continuous LibriVox audio and
+`music` is attributed RFM music. All clips retain source URLs/asset IDs,
+attribution, mapped license, parent/source SHA-256, and segment coordinates.
+The same source recording stays in one split. The MUSAN LibriVox mapping
+establishes public-domain status but does not provide reliable human speaker
+IDs, so source-disjointness is guaranteed, while independent-speaker coverage
+is not. The noise map's FreeSound statement applies to recordings selected by
+the mirror as Public Domain; selected items are linked to their stable viewer
+rows, not asserted to have a separately verified original creator page.
+
+Combine generated and acquired manifests, then create deterministic
+speaker/source-disjoint splits. Run split preparation with explicit proportions
+if a sufficiently large corpus is available; target a held-out test exposure
+of at least six hours, not just six hours pooled across the splits:
+
+```sh
+python -m amora_wakeword.combine_manifests data/curated.csv \
+  data/positives.csv data/hard-negatives.csv \
+  data/ambient-manifests/noise.csv data/ambient-manifests/music.csv \
+  data/ambient-manifests/speech.csv
+python -m amora_wakeword.prepare_dataset data/curated.csv data/manifest.csv \
+  --seed 1701 --train 0.5 --validation 0.1
+```
+
+Do not use held-out test recordings for augmentation or threshold selection.
+The generated positive set remains four Kokoro voices, so collect independent
+human-spoken positives with explicit consent following
+[`HUMAN_POSITIVE_COLLECTION.md`](HUMAN_POSITIVE_COLLECTION.md). Keep these
+recordings local unless each participant separately consents to upload. This
+source set and all resulting model artifacts remain restricted to internal
+evaluation while Kokoro output and trained-derivative rights are unresolved.
 
 Use several categories: ordinary speech, phonetic hard negatives, music, environmental/household sounds, and substantial silence/quiet audio. Google Speech Commands v0.02 is a source of short ordinary English words; MUSAN is the selected source for continuous speech, music and noise. Both require attribution and the selected files must be audited. For Speech Commands, index one word-folder at a time and group by the official filename speaker prefix so one person's utterances cannot cross splits:
 
@@ -107,7 +184,7 @@ python -m amora_wakeword.download_asset \
 
 This download is very large. Do not download it unless you have enough disk space and have reviewed its contents. The downloader records the checksum and license/source in a sidecar file. It does not extract archives or decide whether individual files are suitable.
 
-Create `data/ambient.csv` for the selected local recordings. Each row must have `path,label,category,speaker_id,source,license,license_url,license_reviewed`; use `label=negative`, a category such as `speech`, `music`, `environmental`, `household`, or `silence`, a stable group ID for recordings from the same speaker/source, and `license_reviewed=yes` only after review. Paths are relative to that CSV. The combine step computes and stores each file's SHA-256; training/evaluation verify it. Keep enough continuous negative audio to make false-activation-per-hour meaningful; report total exposure hours and event count. A zero count over a short test is weak evidence: roughly six hours with zero events is needed just for a one-sided 95% Poisson upper bound near 0.5 events/hour.
+Create `data/ambient.csv` for selected local recordings. Each row must include `path,label,category,speaker_id,source_group_id,source,source_url,source_asset_id,attribution,license,license_url,license_reviewed`. Use a real `speaker_id` only when the dataset supplies a speaker identity; leave it blank otherwise. Put the stable speaker or recording/source grouping key in `source_group_id` so all segments from one recording stay in one split. Paths are relative to that CSV. The combine step computes each file's SHA-256; training/evaluation verify it. Keep enough continuous negative audio to make false-activation-per-hour meaningful; report exposure hours and event count. A zero count over a short test is weak evidence: roughly six hours with zero events is needed just for a one-sided 95% Poisson upper bound near 0.5 events/hour.
 
 For extracted datasets organized in directories, `index_audio` creates a CSV without copying audio. Review the license before running it, and choose `--speaker-depth` based on the source's actual grouping metadata:
 
@@ -119,9 +196,9 @@ python -m amora_wakeword.index_audio data/raw/musan/speech data/speech.csv \
   --license-url https://www.openslr.org/17/ --license-reviewed yes
 ```
 
-Do not use the example blindly: inspect the extracted tree and per-source notices first. For speaker datasets, map their speaker metadata to `speaker_id`; folder depth is only a convenience when the directory structure actually encodes speakers. If no speaker information exists, group by an appropriate recording/source identity and document that the split is not speaker-disjoint.
+Do not use the example blindly: inspect the extracted tree and per-source notices first. For speaker datasets, map supplied speaker metadata to `speaker_id`; folder depth is only a convenience when it actually encodes speakers. If the source supplies no speaker identity, leave that field blank, use a recording/source key in `source_group_id`, and document that speaker-disjointness cannot be established.
 
-Combine and create deterministic speaker-disjoint splits:
+Combine and create deterministic speaker/source-group-disjoint splits:
 
 ```sh
 python -m amora_wakeword.combine_manifests data/curated.csv \
@@ -129,7 +206,7 @@ python -m amora_wakeword.combine_manifests data/curated.csv \
 python -m amora_wakeword.prepare_dataset data/curated.csv data/manifest.csv --seed 1701
 ```
 
-All samples sharing a `speaker_id` are assigned to the same train, validation, or held-out test split. Keep test speakers and continuous negative recordings out of augmentation and threshold tuning. A realistic held-out test must include independently recorded human speakers and environments where each participant consented; synthetic validation is not evidence of real-world false-reject performance. Do not record or upload samples without each speaker's explicit participation and permission.
+All samples sharing a known `speaker_id` or `source_group_id` are assigned to the same train, validation, or held-out test split. Keep test speakers and continuous negative recordings out of augmentation and threshold tuning. A realistic held-out test must include independently recorded human speakers and environments where each participant consented; synthetic validation is not evidence of real-world false-reject performance. Do not record or upload samples without each speaker's explicit participation and permission.
 
 Optional augmentation uses only training positives and training negative audio as noise. It can also use separately curated, reviewed room-impulse-response WAVs:
 
@@ -162,7 +239,7 @@ python -m amora_wakeword.evaluate --manifest data/augmented-train.csv \
 
 The held-out test command requires an explicit threshold so it cannot silently tune on test data. Reports include misses, false triggers/hour and audio exposure, category breakdown for speech/music/noise/hard negatives, average/p95 detection latency, model SHA-256, wall-clock and CPU inference latency, single-core utilization estimate, and process peak RSS. False triggers are de-duplicated with the configured cooldown. Read the report notes: these figures describe only the supplied files and Python CPU inference, not a deployment guarantee. Compare multiple seeds by passing `--seed`; retain each config, manifest, seed, training log, and report.
 
-The starting quality goals are FRR below 5% and fewer than 0.5 false activations/hour. Report actual values, confidence/coverage limitations, positive/negative counts, and never select a threshold on the held-out test.
+Use the predeclared acceptance gates and representative-cohort sizes in [ROADMAP.md](ROADMAP.md). Report actual values, confidence/coverage limitations, positive/negative counts, and never select a threshold on the held-out test.
 
 ## Export and native runtime checks
 

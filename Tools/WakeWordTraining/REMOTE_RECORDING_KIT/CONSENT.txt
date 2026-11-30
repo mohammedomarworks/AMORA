@@ -1,0 +1,21 @@
+AMORA HUMAN VOICE RECORDING CONSENT
+
+Anonymous speaker code: ____________________
+Consent date (YYYY-MM-DD): ____________________
+
+Please mark Yes or No for each item:
+
+1. I agree to have my voice recorded for the AMORA wake-word collection.  Yes / No
+2. I agree that the recording may be evaluated locally for AMORA wake-word performance.  Yes / No
+3. I separately agree that the recording may be used to train an internal AMORA model.  Yes / No
+4. I agree to external sharing or uploading beyond the AMORA project.  Yes / No
+
+The first three answers must all be Yes for the recordings to be eligible for this collection. Item 4 is separate; mark No to keep the recording local to the AMORA project. A Yes to the first three items does not authorize external sharing, publication, or other uses.
+
+Retention end date supplied by coordinator: ____________________
+
+You may withdraw by contacting the coordinator and giving your anonymous speaker code. Your identity/contact information, if held by the coordinator, is stored separately from audio and metadata.
+
+I understand that participation is voluntary, I may stop or withdraw, and I may ask the coordinator questions before submitting.
+
+Participant confirmation (type “I agree” or leave blank): ____________________

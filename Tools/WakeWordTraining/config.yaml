@@ -4,6 +4,7 @@ project:
   sample_rate_hz: 16000
   clip_seconds: 1.28
   split: {train: 0.80, validation: 0.10, test: 0.10}
+  human_acceptance_speaker_counts: {train: 20, validation: 10, test: 20}
 
 features:
   n_fft: 512

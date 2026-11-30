@@ -47,6 +47,7 @@ final class SettingsStore {
     var memoryEnabled: Bool = true
     var voiceCommandsEnabled: Bool = true
     var preferOnDeviceRecognition: Bool = true
+    var spokenResponsesEnabled: Bool = true
     var wakeWordEnabled: Bool = false {
         didSet {
             guard !isLoadingSettings else { return }
@@ -57,7 +58,13 @@ final class SettingsStore {
             }
         }
     }
-    var wakeWordEngineKind: String = WakeWordEngineKind.nativeAcoustic.rawValue {
+
+    func setWakeWordEnabledWithoutSideEffects(_ enabled: Bool) {
+        isLoadingSettings = true
+        wakeWordEnabled = enabled
+        isLoadingSettings = false
+    }
+    var wakeWordEngineKind: String = WakeWordEngineKind.hybrid.rawValue {
         didSet {
             guard !isLoadingSettings else { return }
             updateWakeWordEngine()
@@ -94,7 +101,7 @@ final class SettingsStore {
             )
             WakeWordService.shared.configure(engine: porcupine)
         } else {
-            WakeWordService.shared.configure(engine: NativeAcousticWakeWordEngine())
+            WakeWordService.shared.configure(engine: WakeWordService.resolveDefaultEngine())
         }
     }
 
@@ -215,11 +222,20 @@ final class SettingsStore {
         if defaults.object(forKey: "AMORA_preferOnDeviceRecognition") != nil {
             self.preferOnDeviceRecognition = defaults.bool(forKey: "AMORA_preferOnDeviceRecognition")
         }
+        if defaults.object(forKey: "AMORA_spokenResponsesEnabled") != nil {
+            self.spokenResponsesEnabled = defaults.bool(forKey: "AMORA_spokenResponsesEnabled")
+        }
         if defaults.object(forKey: "AMORA_wakeWordEnabled") != nil {
             self.wakeWordEnabled = defaults.bool(forKey: "AMORA_wakeWordEnabled")
         }
         if let kind = defaults.string(forKey: "AMORA_wakeWordEngineKind") {
-            self.wakeWordEngineKind = kind
+            if kind == WakeWordEngineKind.nativeAcoustic.rawValue {
+                self.wakeWordEngineKind = WakeWordEngineKind.hybrid.rawValue
+            } else {
+                self.wakeWordEngineKind = kind
+            }
+        } else {
+            self.wakeWordEngineKind = WakeWordEngineKind.hybrid.rawValue
         }
         if defaults.object(forKey: "AMORA_wakeWordSensitivity") != nil {
             self.wakeWordSensitivity = defaults.double(forKey: "AMORA_wakeWordSensitivity")
@@ -318,6 +334,7 @@ final class SettingsStore {
         defaults.set(memoryEnabled, forKey: "AMORA_memoryEnabled")
         defaults.set(voiceCommandsEnabled, forKey: "AMORA_voiceCommandsEnabled")
         defaults.set(preferOnDeviceRecognition, forKey: "AMORA_preferOnDeviceRecognition")
+        defaults.set(spokenResponsesEnabled, forKey: "AMORA_spokenResponsesEnabled")
         defaults.set(wakeWordEnabled, forKey: "AMORA_wakeWordEnabled")
         defaults.set(wakeWordEngineKind, forKey: "AMORA_wakeWordEngineKind")
         defaults.set(wakeWordSensitivity, forKey: "AMORA_wakeWordSensitivity")
@@ -331,6 +348,10 @@ final class SettingsStore {
         defaults.set(proactiveBatteryCriticalEnabled, forKey: "AMORA_proactiveBatteryCriticalEnabled")
         StorageManager.shared.setSecureItem(aiApiKey, forKey: "ai-api-key")
     }
+}
+
+enum Preferences {
+    @MainActor static var shared: SettingsStore { AppState.shared.settings }
 }
 
 enum Theme: String, CaseIterable, Codable, Sendable {

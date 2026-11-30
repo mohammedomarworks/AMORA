@@ -33,6 +33,7 @@ final class BatteryService {
     }
 
     private var timer: Timer?
+    private var currentInterval: TimeInterval = 30.0
     /// The first `refresh()` only establishes a baseline; events fire on the
     /// transitions detected on subsequent refreshes so we never alarm on launch.
     private var hasBaseline = false
@@ -40,17 +41,28 @@ final class BatteryService {
     private init() {
         refresh()
         if NSClassFromString("XCTestCase") == nil {
-            startMonitoring()
+            startMonitoring(interval: 30.0)
         }
     }
 
-    func startMonitoring() {
+    func startMonitoring(interval: TimeInterval = 30.0) {
+        currentInterval = interval
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 15.0, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refresh()
             }
         }
+    }
+
+    func setIslandVisible(_ visible: Bool) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        let targetInterval: TimeInterval = visible ? 15.0 : 30.0
+        if visible {
+            refresh()
+        }
+        guard abs(targetInterval - currentInterval) > 0.5 || timer == nil else { return }
+        startMonitoring(interval: targetInterval)
     }
 
     func stopMonitoring() {

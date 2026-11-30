@@ -17,6 +17,11 @@ protocol AmoraWakeWordEngine: AnyObject {
     func stop()
     func pause()
     func resume()
+    func flushBuffers(cooldownSeconds: Double)
+}
+
+extension AmoraWakeWordEngine {
+    func flushBuffers(cooldownSeconds: Double = 3.0) {}
 }
 
 // MARK: - Experimental On-Device Acoustic Heuristic for "AMORA"
@@ -38,6 +43,8 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
 
     private var onWakeWordDetectedHandler: (@MainActor (WakeWordDetectionResult) -> Void)?
     private var onErrorHandler: (@MainActor (Error) -> Void)?
+    /// Optional read-only observer used only when the explicit experimental shadow flag is set.
+    var shadowAudioBufferObserver: (@MainActor (AVAudioPCMBuffer) -> Void)?
 
     // Acoustic contour state machine for "A-MO-RA"
     private var recognitionState: Int = 0
@@ -88,15 +95,18 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
             throw WakeWordError.microphoneUnavailable
         }
 
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let tapHandler = Self.makeNonIsolatedTapHandler(ringBuffer: ringBuffer) { [weak self] copiedBuffer in
             guard let self else { return }
-            self.ringBuffer.append(buffer)
-
-            Task { @MainActor in
-                self.processAudioBuffer(buffer)
-            }
+            self.shadowAudioBufferObserver?(copiedBuffer)
+            self.processAudioBuffer(copiedBuffer)
         }
+        AudioTapBridge.installNonIsolatedTap(
+            on: inputNode,
+            bus: 0,
+            bufferSize: 1024,
+            format: format,
+            handler: tapHandler
+        )
 
         engine.prepare()
         do {
@@ -109,10 +119,25 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         }
     }
 
+    private nonisolated static func makeNonIsolatedTapHandler(
+        ringBuffer: RingAudioBuffer,
+        onBuffer: @escaping @MainActor @Sendable (AVAudioPCMBuffer) -> Void
+    ) -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
+        return { buffer, _ in
+            guard let copy = RingAudioBuffer.copyBuffer(buffer) else { return }
+            ringBuffer.appendCopied(copy)
+            let box = SendablePCMBufferBox(buffer: copy)
+            Task { @MainActor in
+                onBuffer(box.buffer)
+            }
+        }
+    }
+
     func stop() {
         stopAudioCapture()
         onWakeWordDetectedHandler = nil
         onErrorHandler = nil
+        shadowAudioBufferObserver = nil
         ringBuffer.clear()
         recognitionState = 0
         usesTestAudioStub = false
@@ -122,7 +147,7 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            engine.reset()
+            // Do NOT call engine.reset() - disrupts shared CoreAudio HAL output unit and mutes Mac speakers
         }
         audioEngine = nil
         isListening = false
@@ -148,6 +173,12 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         } catch {
             onErrorHandler?(error)
         }
+    }
+
+    func flushBuffers(cooldownSeconds: Double = 3.0) {
+        ringBuffer.clear()
+        recognitionState = 0
+        lastDetectionTime = Date()
     }
 
     // MARK: - Internal Acoustic Feature Analysis

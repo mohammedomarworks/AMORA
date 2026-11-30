@@ -43,6 +43,7 @@ def main():
     parser.add_argument("--noise-manifest", required=True, help="Licensed negative WAVs with speaker_id/source/license")
     parser.add_argument("--rir-manifest", help="Optional local licensed impulse response WAV manifest")
     parser.add_argument("--output", default="data/augmented")
+    parser.add_argument("--output-manifest", help="Output manifest path; refuses to overwrite an existing file")
     parser.add_argument("--seed", type=int, default=1701)
     parser.add_argument("--copies", type=int, default=4)
     args = parser.parse_args()
@@ -50,6 +51,12 @@ def main():
     py_rng = random.Random(args.seed)
     base = Path(args.manifest).resolve()
     output = Path(args.output).resolve()
+    output_manifest = (Path(args.output_manifest).resolve() if args.output_manifest
+                       else base.parent / "augmented-train.csv")
+    if output_manifest.exists():
+        raise FileExistsError("Refusing to overwrite augmented manifest: %s" % output_manifest)
+    if output.exists() and any(output.iterdir()):
+        raise FileExistsError("Augmentation output is not empty; use a new output folder: %s" % output)
     output.mkdir(parents=True, exist_ok=True)
 
     def read_rows(path):
@@ -102,19 +109,29 @@ def main():
                 urls.append(rir_row["license_url"])
             new_rows.append({
                 "path": os.path.relpath(str(target), str(base.parent)), "label": "positive",
-                "category": "augmented_positive", "speaker_id": row["speaker_id"], "split": "train",
+                "category": "augmented_positive", "speaker_id": row["speaker_id"], "source_group_id": row["source_group_id"], "split": "train",
                 "source": "mix(%s)" % ";".join(sources),
+                "source_url": row.get("source_url") or noise_row.get("source_url") or row["license_url"],
+                "origin_url": row.get("origin_url") or row.get("source_url"),
+                "source_asset_id": "mix(%s)" % ";".join(
+                    value for value in (row.get("source_asset_id", ""), noise_row.get("source_asset_id", "")) if value
+                ),
+                "attribution": ";".join(
+                    value for value in (row.get("attribution", ""), noise_row.get("attribution", "")) if value
+                ),
                 "license": ";".join(licenses), "license_url": ";".join(urls),
                 "license_reviewed": "yes", "audio_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
                 "event_start_seconds": row.get("event_start_seconds", "0"),
                 "augmentation": "seed=%d,snr_db=%.2f" % (args.seed, snr),
             })
-    output_manifest = base.parent / "augmented-train.csv"
-    fields = ["path", "label", "category", "speaker_id", "split", "source", "license", "license_url", "license_reviewed", "audio_sha256", "event_start_seconds", "tts_engine", "tts_engine_version", "tts_model_revision", "tts_rate", "pitch_semitones", "synthesis_seed", "augmentation"]
+    fields = ["path", "label", "category", "speaker_id", "source_group_id", "split", "source", "source_url", "origin_url", "source_asset_id", "attribution", "license", "license_url", "license_reviewed", "audio_sha256", "event_start_seconds", "tts_engine", "tts_engine_version", "tts_model_revision", "tts_rate", "pitch_semitones", "synthesis_seed", "augmentation"]
     all_rows = rows + new_rows
     for row in all_rows:
+        audio_path = Path(row.get("audio_path") or (base.parent / row["path"])).resolve()
+        row["path"] = os.path.relpath(str(audio_path), str(output_manifest.parent))
         row.pop("audio_path", None)
-    with output_manifest.open("w", newline="", encoding="utf-8") as stream:
+    output_manifest.parent.mkdir(parents=True, exist_ok=True)
+    with output_manifest.open("x", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fields)
         writer.writeheader()
         writer.writerows(all_rows)

@@ -27,7 +27,13 @@ final class AppState {
         stateManager.transition(to: .idle)
         AMORAContext.shared.refreshFromServices()
         AMORAEventCenter.shared.emit(.launched)
-        if NSClassFromString("XCTestCase") == nil && settings.wakeWordEnabled {
+        #if DEBUG
+        let manualWakeWordTestRequested = CommandLine.arguments.contains("--experimental-wakeword-manual-test")
+            && ProcessInfo.processInfo.environment["AMORA_EXPERIMENTAL_WAKEWORD_MODE"] == "manualMicrophone"
+        #else
+        let manualWakeWordTestRequested = false
+        #endif
+        if NSClassFromString("XCTestCase") == nil && settings.wakeWordEnabled && !manualWakeWordTestRequested {
             WakeWordService.shared.startIfEnabled()
         }
     }

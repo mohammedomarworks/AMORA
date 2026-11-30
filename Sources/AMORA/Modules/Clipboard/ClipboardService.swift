@@ -99,6 +99,7 @@ final class ClipboardService {
     private(set) var pasteboard: any ClipboardPasteboard
     private var lastChangeCount: Int = 0
     private var pollTimer: Timer?
+    private var currentInterval: TimeInterval = 5.0
 
     init(pasteboard: any ClipboardPasteboard = NSPasteboard.general) {
         self.pasteboard = pasteboard
@@ -106,7 +107,7 @@ final class ClipboardService {
         if AppState.shared.settings.clipboardEnabled {
             checkClipboard()
             if NSClassFromString("XCTestCase") == nil {
-                startPolling()
+                startPolling(interval: 5.0)
             }
         }
     }
@@ -116,14 +117,25 @@ final class ClipboardService {
         self.lastChangeCount = pasteboard.changeCount
     }
 
-    func startPolling() {
+    func startPolling(interval: TimeInterval = 5.0) {
+        currentInterval = interval
         pollTimer?.invalidate()
         guard AppState.shared.settings.clipboardEnabled else { return }
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 1.5, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.checkClipboard()
             }
         }
+    }
+
+    func setIslandVisible(_ visible: Bool) {
+        guard NSClassFromString("XCTestCase") == nil, AppState.shared.settings.clipboardEnabled else { return }
+        let targetInterval: TimeInterval = visible ? 1.5 : 5.0
+        if visible {
+            checkClipboard()
+        }
+        guard abs(targetInterval - currentInterval) > 0.5 || pollTimer == nil else { return }
+        startPolling(interval: targetInterval)
     }
 
     func stopPolling() {

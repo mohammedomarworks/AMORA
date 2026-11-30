@@ -360,17 +360,20 @@ final class NotchManager {
         let deltaY = currentPosition.y - lastCursorPosition.y
         let isStationary = abs(deltaX) <= 0.1 && abs(deltaY) <= 0.1
 
+        let windowFrame = window.frame
+        let distance = hypot(currentPosition.x - windowFrame.midX, currentPosition.y - windowFrame.midY)
+        lastObservedDistance = distance
+
         if !isStationary {
             stationaryTicks = 0
-            handleCursorMovement(deltaX: deltaX, deltaY: deltaY, currentPosition: currentPosition)
+            // Skip posting SwiftUI cursor notifications when collapsed and cursor is far from notch (>= 450 pt)
+            if IslandModel.shared.isExpanded || distance < 450 {
+                handleCursorMovement(deltaX: deltaX, deltaY: deltaY, currentPosition: currentPosition)
+            }
             lastCursorPosition = currentPosition
         } else {
             stationaryTicks += 1
         }
-
-        let windowFrame = window.frame
-        let distance = hypot(currentPosition.x - windowFrame.midX, currentPosition.y - windowFrame.midY)
-        lastObservedDistance = distance
 
         // Determine target tracking tier
         let targetTier: CursorTrackingTier

@@ -13,21 +13,33 @@ final class SystemMonitorService {
     var diskFreeGB: Double = 0.0
 
     private var timer: Timer?
+    private var currentInterval: TimeInterval = 30.0
 
     private init() {
         refresh()
         if NSClassFromString("XCTestCase") == nil {
-            startMonitoring()
+            startMonitoring(interval: 30.0)
         }
     }
 
-    func startMonitoring() {
+    func startMonitoring(interval: TimeInterval = 30.0) {
+        currentInterval = interval
         timer?.invalidate()
-        timer = Timer.scheduledTimer(withTimeInterval: 3.0, repeats: true) { [weak self] _ in
+        timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.refresh()
             }
         }
+    }
+
+    func setDashboardActive(_ active: Bool) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        let targetInterval: TimeInterval = active ? 3.0 : 30.0
+        if active {
+            refresh()
+        }
+        guard abs(targetInterval - currentInterval) > 0.5 || timer == nil else { return }
+        startMonitoring(interval: targetInterval)
     }
 
     func stopMonitoring() {

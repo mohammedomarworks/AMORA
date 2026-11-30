@@ -1,0 +1,26 @@
+{
+  "fixture": "deterministic synthetic stereo sinusoid plus seeded white noise",
+  "source_sample_rate_hz": 24000,
+  "source_channels": 2,
+  "source_frames": 72000,
+  "target_sample_rate_hz": 16000,
+  "target_samples": 48000,
+  "window_starts_samples": [
+    0,
+    1280,
+    2560
+  ],
+  "window_samples": 20480,
+  "feature_shape": [
+    3,
+    126,
+    40
+  ],
+  "python_expected_probabilities": [
+    0.015606853179633617,
+    0.01554958801716566,
+    0.015687577426433563
+  ],
+  "checkpoint_sha256": "3ee64be8ed0dcea7a8f11073d02ecc4fe2aab5bec0c072003f63537e8fd96c82",
+  "synthetic_test_or_participant_audio": false
+}

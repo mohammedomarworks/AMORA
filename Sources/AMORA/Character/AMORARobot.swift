@@ -139,6 +139,7 @@ final class AMORARobot {
     var clickDebounceThreshold: TimeInterval = 0.22
 
     private var animationTimer: Timer?
+    private var idleLifeTimer: Timer?
     private var lastBlink: Date = Date()
     private var nextBlinkInterval: TimeInterval = 3.5
 
@@ -154,6 +155,19 @@ final class AMORARobot {
     private var idleMicroReactionToken: Int = 0
     var isPerformingIdleMicroReaction: Bool = false
 
+    private var needsContinuousAnimationLoop: Bool {
+        if IslandModel.shared.isExpanded || IslandModel.shared.targetState != .collapsed {
+            return true
+        }
+        if isDancing || MusicService.shared.isPlaying { return true }
+        if activeReaction != nil || isPerformingIdleMicroReaction { return true }
+        if bouncePhase > 0.0001 || abs(wigglePhase) > 0.005 || blinkPhase > 0.001 { return true }
+        if abs(targetEyeDirection.x - eyeDirection.x) > 0.01 || abs(targetEyeDirection.y - eyeDirection.y) > 0.01 {
+            return true
+        }
+        return state != .idle && state != .watching && state != .sleepy
+    }
+
     init() {
         startAnimations()
     }
@@ -161,13 +175,33 @@ final class AMORARobot {
     func stopAnimations() {
         animationTimer?.invalidate()
         animationTimer = nil
+        idleLifeTimer?.invalidate()
+        idleLifeTimer = nil
+    }
+
+    /// Starts or pauses the 30 Hz animation loop based on whether the Notch is expanded or actively animating.
+    /// When collapsed and idle, drops to 0 Hz SwiftUI redraws and relies on a sparse 4s idle-life timer for blinks/sleep.
+    func refreshAnimationLoopState() {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if needsContinuousAnimationLoop {
+            if animationTimer == nil {
+                startContinuousAnimationTimer()
+            }
+        } else {
+            pauseContinuousAnimationLoop()
+        }
     }
 
     private func startAnimations() {
         guard NSClassFromString("XCTestCase") == nil else { return }
+        startIdleLifeTimer()
+        refreshAnimationLoopState()
+    }
+
+    private func startContinuousAnimationTimer() {
         animationTimer?.invalidate()
         let timer = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
-            Task { @MainActor in
+            MainActor.assumeIsolated {
                 self?.updateFrame()
             }
         }
@@ -175,15 +209,46 @@ final class AMORARobot {
         animationTimer = timer
     }
 
+    private func pauseContinuousAnimationLoop() {
+        animationTimer?.invalidate()
+        animationTimer = nil
+        if breathingPhase != 0 { breathingPhase = 0 }
+        if antennaPhase != 0 { antennaPhase = 0 }
+        if headMovementPhase != 0 { headMovementPhase = 0 }
+    }
+
+    private func startIdleLifeTimer() {
+        idleLifeTimer?.invalidate()
+        let timer = Timer(timeInterval: 4.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.animationTimer == nil {
+                    let now = Date()
+                    self.updateIdleLife(now: now, motion: AppState.shared.settings.motionScale)
+                    self.updateBlink(now: now)
+                    self.refreshAnimationLoopState()
+                }
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        idleLifeTimer = timer
+    }
+
     private func updateFrame() {
         let elapsed = CACurrentMediaTime()
         let motion = AppState.shared.settings.motionScale   // 0 when Reduce Motion is on
 
-        // Ambient life — breathing, antenna shimmer, head sway — scales with the
-        // user's intensity preference and collapses to stillness under Reduce Motion.
-        breathingPhase = 0.5 + sin(elapsed * 1.8) * 0.5 * motion
-        antennaPhase = 0.5 + sin(elapsed * 3.0) * 0.5 * motion
-        headMovementPhase = sin(elapsed * 0.6) * 0.15 * motion
+        // Only emit continuous breathing/antenna phases when expanded or actively animated
+        let isSurfaceVisible = IslandModel.shared.isExpanded || IslandModel.shared.targetState != .collapsed
+        if motion > 0 && (isSurfaceVisible || isDancing || activeReaction != nil) {
+            breathingPhase = 0.5 + sin(elapsed * 1.8) * 0.5 * motion
+            antennaPhase = 0.5 + sin(elapsed * 3.0) * 0.5 * motion
+            headMovementPhase = sin(elapsed * 0.6) * 0.15 * motion
+        } else {
+            if breathingPhase != 0 { breathingPhase = 0 }
+            if antennaPhase != 0 { antennaPhase = 0 }
+            if headMovementPhase != 0 { headMovementPhase = 0 }
+        }
 
         // Bounce decays back to rest after a celebration pops it.
         if bouncePhase > 0.0001 {
@@ -227,27 +292,40 @@ final class AMORARobot {
                 danceGlowPulse = 0.35
             }
         } else {
-            isDancing = false
-            if state == .music && activeReaction == nil {
-                AppState.shared.stateManager.transition(to: .idle)
-                updateExpression(for: .idle)
+            if isDancing {
+                isDancing = false
+                if state == .music && activeReaction == nil {
+                    AppState.shared.stateManager.transition(to: .idle)
+                    updateExpression(for: .idle)
+                }
+                danceTiltPhase = 0
+                danceBouncePhase = 0
+                danceSwayPhase = 0
+                danceAntennaPhase = 0
+                danceGlowPulse = 0
             }
-            danceTiltPhase = 0
-            danceBouncePhase = 0
-            danceSwayPhase = 0
-            danceAntennaPhase = 0
-            danceGlowPulse = 0
         }
 
-        // Smooth eye follow toward the current target.
-        let damping: CGFloat = 0.2
-        eyeDirection = CGPoint(
-            x: eyeDirection.x + (targetEyeDirection.x - eyeDirection.x) * damping,
-            y: eyeDirection.y + (targetEyeDirection.y - eyeDirection.y) * damping
-        )
+        // Smooth eye follow toward the current target, stopping mutations once converged.
+        let dx = targetEyeDirection.x - eyeDirection.x
+        let dy = targetEyeDirection.y - eyeDirection.y
+        if abs(dx) > 0.01 || abs(dy) > 0.01 {
+            let damping: CGFloat = 0.2
+            eyeDirection = CGPoint(
+                x: eyeDirection.x + dx * damping,
+                y: eyeDirection.y + dy * damping
+            )
+        } else if eyeDirection != targetEyeDirection {
+            eyeDirection = targetEyeDirection
+        }
 
-        updateIdleLife(now: Date(), motion: motion)
-        updateBlink(now: Date())
+        let now = Date()
+        updateIdleLife(now: now, motion: motion)
+        updateBlink(now: now)
+
+        if !needsContinuousAnimationLoop {
+            pauseContinuousAnimationLoop()
+        }
     }
 
     /// Occasional, cooldown-gated glances when the cursor is quiet, plus drifting
@@ -321,12 +399,14 @@ final class AMORARobot {
     func playBounce() {
         guard AppState.shared.settings.motionScale > 0 else { return }
         bouncePhase = 1.0
+        refreshAnimationLoopState()
     }
 
     /// Pops a subtle, restrained celebratory bounce for task or command successes.
     func playRestrainedBounce() {
         guard AppState.shared.settings.motionScale > 0 else { return }
         bouncePhase = 0.45
+        refreshAnimationLoopState()
     }
 
     /// Immediately zeroes any transient physical bouncing or wiggling (e.g. on task failure).
@@ -439,6 +519,7 @@ final class AMORARobot {
 
         self.expression = newExpression
         self.state = newState
+        refreshAnimationLoopState()
     }
 
     /// Triggers a discrete expressive mascot reaction to a user click or tap.
@@ -570,6 +651,7 @@ final class AMORARobot {
         }
 
         SoundService.shared.play(reaction.sound)
+        refreshAnimationLoopState()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 3.0) { [weak self] in
             guard let self = self, self.reactionRevertToken == token else { return }
@@ -695,6 +777,7 @@ final class AMORARobot {
         )
         lastCursorMove = Date()
         noteInteraction()
+        refreshAnimationLoopState()
     }
 
     /// Record any sign of life from the user: resets the idle clock and gently

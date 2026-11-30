@@ -11,7 +11,7 @@ from .dataset import assign_split, sha256_file, write_manifest
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("input_csv", help="Curated CSV with path,label,speaker_id,source,license")
+    parser.add_argument("input_csv", help="Curated CSV with path,label,source_group_id,source,license")
     parser.add_argument("output_csv", help="Output CSV, normally data/manifest.csv")
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--seed", type=int)
@@ -29,7 +29,7 @@ def main():
     rows = []
     with source.open("r", newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
-        required = {"path", "label", "category", "speaker_id", "source", "license", "license_url", "license_reviewed"}
+        required = {"path", "label", "category", "source", "source_url", "source_asset_id", "attribution", "license", "license_url", "license_reviewed"}
         if not required.issubset(set(reader.fieldnames or [])):
             raise ValueError("Input columns required: %s" % ", ".join(sorted(required)))
         for row in reader:
@@ -46,9 +46,14 @@ def main():
                 raise ValueError("Unreviewed license for %s; do not train until reviewed" % row["path"])
             if not row["license_url"].startswith("https://"):
                 raise ValueError("Each item needs an HTTPS license URL")
+            if not row.get("source_group_id"):
+                if row.get("speaker_id"):
+                    row["source_group_id"] = row["speaker_id"]
+                else:
+                    row["source_group_id"] = "source:%s" % row["source_asset_id"]
             row["path"] = os.path.relpath(str(audio_path), str(output.parent))
             row["audio_sha256"] = sha256_file(audio_path)
-            row["split"] = assign_split(row["speaker_id"], seed, train_fraction, validation_fraction)
+            row["split"] = assign_split(row["source_group_id"], seed, train_fraction, validation_fraction)
             rows.append(row)
     counts = {}
     for row in rows:

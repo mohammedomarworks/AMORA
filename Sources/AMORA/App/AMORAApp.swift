@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 
 @main
 @MainActor
@@ -6,6 +7,23 @@ enum AMORAApp {
     private static var appDelegate: AppDelegate?
 
     static func main() async {
+        #if DEBUG
+        if CommandLine.arguments.contains("--experimental-wakeword-preflight") {
+            let result = "bundle_id=\(Bundle.main.bundleIdentifier ?? "unknown") bundle_path=\(Bundle.main.bundleURL.path) executable=\(Bundle.main.executableURL?.path ?? "unknown") mic_status=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue)"
+            print("EXPERIMENTAL_WAKEWORD_PREFLIGHT \(result)")
+            if let reportPath = ProcessInfo.processInfo.environment["AMORA_PREFLIGHT_REPORT_PATH"] {
+                try? result.write(toFile: reportPath, atomically: true, encoding: .utf8)
+            }
+            fflush(stdout)
+            return
+        }
+        if CommandLine.arguments.contains("--experimental-wakeword-live-cli"),
+           ProcessInfo.processInfo.environment["AMORA_EXPERIMENTAL_WAKEWORD_MODE"] == "manualMicrophone" {
+            await runExperimentalWakeWordLiveTestCLI()
+            return
+        }
+        #endif
+
         if CommandLine.arguments.contains("--smoke-test") {
             var explicitModelPath: String? = nil
             let args = CommandLine.arguments
@@ -40,6 +58,31 @@ enum AMORAApp {
         app.delegate = delegate
         app.run()
     }
+
+    #if DEBUG
+    private static func runExperimentalWakeWordLiveTestCLI() async {
+        setlinebuf(stdout)
+        let service = WakeWordService.shared
+        service.stop()
+        print("EXPERIMENTAL_WAKEWORD_LIVE_TEST preflight mode=\(ExperimentalWakeWordMode.configured.rawValue) mic_authorization=\(AVCaptureDevice.authorizationStatus(for: .audio).rawValue) native_listening=\(service.activeEngine.isListening)")
+        fflush(stdout)
+        guard service.startExperimentalManualMicrophoneTest() else {
+            print("EXPERIMENTAL_WAKEWORD_LIVE_TEST failed_to_start error=\(service.lastErrorMessage ?? "microphone permission, engine state, or mode gate")")
+            fflush(stdout)
+            return
+        }
+        print("EXPERIMENTAL_WAKEWORD_LIVE_TEST READY mode=manualMicrophone threshold=0.93 format=\(service.experimentalManualInputFormat ?? "unknown") recording_persisted=false")
+        print("Say AMORA naturally several times, then leave about 10 seconds of ordinary background sound without saying AMORA. Press Return here to stop.")
+        fflush(stdout)
+        let stopInput = Task.detached { _ = readLine() }
+        await stopInput.value
+        service.stopExperimentalManualMicrophoneTest()
+        print("EXPERIMENTAL_WAKEWORD_LIVE_TEST STOPPED detections=\(service.experimentalManualDetectionCount) last_confidence=\(service.experimentalManualLastConfidence.map(String.init(describing:)) ?? "n/a") diagnostics=\(service.experimentalManualDiagnostics.map(String.init(describing:)) ?? "unavailable")")
+        service.startIfEnabled()
+        print("EXPERIMENTAL_WAKEWORD_LIVE_TEST restored_default_engine=\(service.activeEngine.engineName) listening=\(service.activeEngine.isListening)")
+        fflush(stdout)
+    }
+    #endif
 
     private static func runEvaluationCLI() async {
         let args = CommandLine.arguments

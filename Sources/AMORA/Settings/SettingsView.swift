@@ -163,6 +163,7 @@ public struct SettingsView: View {
     @Bindable var navState = SettingsViewState.shared
     @State private var memoryService = AmoraMemoryService.shared
     @State private var modelManager = AmoraModelManager.shared
+    @State private var calibration = PersonalVoiceCalibrationService.shared
     @State private var showClearAllConfirmation = false
     @State private var showDeleteModelConfirmation = false
     @State private var memoryFilter = ""
@@ -1046,7 +1047,7 @@ public struct SettingsView: View {
                                         .font(.subheadline)
                                         .fontWeight(.medium)
                                 }
-                                Text(WakeWordService.shared.state.userFacingDescription)
+                                Text(standbyDescription(for: WakeWordService.shared.state))
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1079,55 +1080,74 @@ public struct SettingsView: View {
 
                         Divider()
 
-                        // Engine Selection
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Wake Word Engine")
-                                .font(.subheadline)
-                            Picker("", selection: $settings.wakeWordEngineKind) {
-                                ForEach(WakeWordEngineKind.allCases, id: \.rawValue) { kind in
-                                    Text(kind.displayName).tag(kind.rawValue)
-                                }
-                            }
-                            .labelsHidden()
-                            .pickerStyle(.menu)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-
-                            if settings.wakeWordEngineKind == WakeWordEngineKind.nativeAcoustic.rawValue {
-                                Text("Audio stays on this Mac. This experimental acoustic heuristic is not a trained keyword model, so missed and false activations are possible.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            } else {
-                                Text("Porcupine is not available in this build because its runtime is not linked. AccessKey and model fields alone cannot enable detection.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                        SettingsRow(
+                            title: "Spoken Responses (TTS)",
+                            subtitle: "Speak answers aloud hands-free using natural on-device speech synthesis",
+                            icon: "speaker.wave.2.fill"
+                        ) {
+                            Toggle("", isOn: $settings.spokenResponsesEnabled)
+                                .labelsHidden()
+                                .toggleStyle(.switch)
                         }
 
-                        if settings.wakeWordEngineKind == WakeWordEngineKind.nativeAcoustic.rawValue {
-                            Divider()
+                        Divider()
 
-                            VStack(alignment: .leading, spacing: 4) {
+                        if calibration.isCalibrating {
+                            PersonalVoiceCalibrationCardView(calibration: calibration)
+                        } else {
+                            VStack(alignment: .leading, spacing: 8) {
                                 HStack {
-                                    Text("Detection Sensitivity")
+                                    Label("My Voice Calibration", systemImage: "waveform.and.mic")
                                         .font(.subheadline)
+                                        .fontWeight(.medium)
                                     Spacer()
-                                    Text(String(format: "%.0f%%", settings.wakeWordSensitivity * 100))
+                                    if calibration.isCalibrated {
+                                        Text("Calibrated")
+                                            .font(.caption)
+                                            .foregroundStyle(.green)
+                                    } else {
+                                        Text("Default")
+                                            .font(.caption)
+                                            .foregroundStyle(.secondary)
+                                    }
+                                }
+
+                                if calibration.isCalibrated {
+                                    Text("Personalized to your voice.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                } else {
+                                    Text("Train AMORA to recognize your voice.")
                                         .font(.caption)
                                         .foregroundStyle(.secondary)
                                 }
-                                Slider(value: $settings.wakeWordSensitivity, in: 0.1...1.0, step: 0.05)
-                                Text("Higher sensitivity lowers the native detector's speech and syllable thresholds.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
+
+                                HStack(spacing: 8) {
+                                    Button(calibration.isCalibrated ? "Recalibrate My Voice" : "Calibrate My Voice") {
+                                        calibration.startCalibration()
+                                    }
+                                    .buttonStyle(.amoraPill)
+
+                                    if calibration.isCalibrated {
+                                        Button("Reset") {
+                                            calibration.resetCalibration()
+                                        }
+                                        .buttonStyle(.amoraPill)
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    private func standbyDescription(for state: WakeWordState) -> String {
+        if case .standby = state {
+            return "Listening for \"AMORA\" or \"Hey AMORA\""
+        }
+        return state.userFacingDescription
     }
 
     private func statusIcon(for status: AmoraModelStatus) -> String {

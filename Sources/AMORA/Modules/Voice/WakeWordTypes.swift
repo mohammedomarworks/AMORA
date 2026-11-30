@@ -47,14 +47,54 @@ enum WakeWordState: Equatable, Sendable {
     }
 }
 
+enum WakeWordEngineMode: String, CaseIterable, Codable, Sendable {
+    case hybrid = "hybrid"
+    case coreML = "coreML"
+    case appleSpeechFallback = "appleSpeechFallback"
+    case productionHeuristic = "productionHeuristic"
+
+    var displayName: String {
+        switch self {
+        case .hybrid:
+            return "Hybrid (Core ML + Apple Speech)"
+        case .coreML:
+            return "On-Device Core ML (Acoustic)"
+        case .appleSpeechFallback:
+            return "Apple Speech Recognizer (On-Device Speech)"
+        case .productionHeuristic:
+            return "Legacy Acoustic Heuristic (Experimental)"
+        }
+    }
+
+    static var current: WakeWordEngineMode {
+        if let raw = ProcessInfo.processInfo.environment["AMORA_WAKEWORD_ENGINE_MODE"],
+           let mode = WakeWordEngineMode(rawValue: raw),
+           mode != .productionHeuristic {
+            return mode
+        }
+        if let raw = UserDefaults.standard.string(forKey: "AMORA_wakeWordEngineMode"),
+           let mode = WakeWordEngineMode(rawValue: raw),
+           mode != .productionHeuristic {
+            return mode
+        }
+        return .hybrid
+    }
+}
+
 enum WakeWordEngineKind: String, CaseIterable, Codable, Sendable {
+    case hybrid = "hybrid"
+    case coreML = "coreML"
     case nativeAcoustic = "nativeAcoustic"
     case porcupine = "porcupine"
 
     var displayName: String {
         switch self {
+        case .hybrid:
+            return "Hybrid (Core ML + Apple Speech)"
+        case .coreML:
+            return "Core ML Acoustic (On-Device)"
         case .nativeAcoustic:
-            return "Native Acoustic (Experimental, On-Device)"
+            return "Legacy Acoustic Heuristic (Experimental)"
         case .porcupine:
             return "Picovoice Porcupine (Unavailable in This Build)"
         }
@@ -62,7 +102,7 @@ enum WakeWordEngineKind: String, CaseIterable, Codable, Sendable {
 
     var requiresAccessKey: Bool {
         switch self {
-        case .nativeAcoustic: return false
+        case .hybrid, .coreML, .nativeAcoustic: return false
         case .porcupine: return true
         }
     }

@@ -33,3 +33,17 @@ def test_preprocessing_converts_stereo_48khz_to_mono_16khz(tmp_path):
     assert converted.ndim == 1
     assert len(converted) == 1600
     assert np.max(np.abs(converted)) < 1e-3
+
+
+def test_preprocessing_loads_lossless_flac(tmp_path):
+    path = tmp_path / "clip.flac"
+    samples = np.random.default_rng(17).integers(-30000, 30000, 24000, dtype=np.int16)
+    sf.write(str(path), samples, 24000, format="FLAC", subtype="PCM_16")
+
+    decoded, sample_rate = sf.read(str(path), dtype="int16", always_2d=True)
+    processed = load_mono_16k(path)
+
+    assert sample_rate == 24000
+    assert decoded.shape == (24000, 1)
+    assert np.array_equal(decoded[:, 0], samples)
+    assert processed.shape == (16000,)

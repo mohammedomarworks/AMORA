@@ -15,6 +15,7 @@ from .config import load_config
 from .dataset import load_manifest
 from .metrics import summarize_threshold, timed_call, trigger_times
 from .model import AmoraWakeWordCNN
+from .speaker_splits import claim_test_evaluation
 
 
 def sha256(path):
@@ -39,11 +40,37 @@ def stream_scores(model, audio, config, device, stride_seconds):
     width = round(config["project"]["clip_seconds"] * rate)
     stride = max(1, round(stride_seconds * rate))
     starts = [0] if len(audio) <= width else list(range(0, len(audio) - width + 1, stride))
+    hop = int(config["features"]["hop_samples"])
+    frames_per_window = 1 + (width - int(config["features"]["window_samples"])) // hop
+    aligned = all(start % hop == 0 for start in starts)
+    if aligned:
+        # Streaming windows overlap heavily. Compute each audio frame once,
+        # then slice the identical frame blocks used by per-window log_mel().
+        signal = audio if len(audio) >= width else fixed_window(audio, width, 0)
+        full_features = log_mel(signal, config)
+        feature_starts = [start // hop for start in starts]
+    else:
+        # Keep exact support for custom strides that do not align to frontend
+        # hops; the default 80 ms stride is aligned at 16 kHz / 160-sample hop.
+        full_features = None
+        feature_starts = starts
+
+    # Batch model calls: single-window MPS dispatch is very costly over hours
+    # of negative audio. Chunking also bounds temporary tensor memory.
     scores = []
-    times = []
-    for start in starts:
-        scores.append(score_window(model, audio[start:start + width], config, device))
-        times.append((start + width) / float(rate))
+    batch_size = 128
+    for offset in range(0, len(starts), batch_size):
+        chunk_features = []
+        for frame_start in feature_starts[offset:offset + batch_size]:
+            if full_features is not None:
+                chunk_features.append(full_features[frame_start:frame_start + frames_per_window])
+            else:
+                chunk_features.append(log_mel(fixed_window(audio[frame_start:frame_start + width], width, 0), config))
+        features = np.stack(chunk_features)[:, None, :, :]
+        with torch.no_grad():
+            logits = model(torch.from_numpy(features).to(device))
+            scores.extend(torch.softmax(logits, dim=1)[:, 1].cpu().tolist())
+    times = [(start + width) / float(rate) for start in starts]
     return scores, times
 
 
@@ -54,11 +81,25 @@ def main():
     parser.add_argument("--checkpoint", default="artifacts/amora-cnn.pt")
     parser.add_argument("--split", choices=("validation", "test"), default="validation")
     parser.add_argument("--threshold", type=float, help="Required for test; chosen using validation only")
+    parser.add_argument("--test-lock", help="Immutable lock record for the acceptance test manifest")
+    parser.add_argument("--test-release", help="Hash-locked validation threshold authorization")
+    parser.add_argument("--test-claim", help="One-time claim path; defaults to <output>.test-claimed.json")
     parser.add_argument("--output", default="reports/evaluation.json")
     parser.add_argument("--device", default="cpu")
     args = parser.parse_args()
     if args.split == "test" and args.threshold is None:
         parser.error("--threshold is required for held-out test; choose it using validation")
+    test_release = None
+    if args.split == "test":
+        if not args.test_lock or not args.test_release:
+            parser.error("test evaluation requires --test-lock and --test-release; test is one-time and threshold-frozen")
+        if Path(args.output).exists():
+            parser.error("refusing to overwrite a test report; choose a new output path")
+        claim_path = args.test_claim or (args.output + ".test-claimed.json")
+        test_release = claim_test_evaluation(
+            args.test_release, args.checkpoint, args.manifest, args.test_lock,
+            args.threshold, claim_path,
+        )
     config = load_config(args.config)
     rows = [row for row in load_manifest(args.manifest) if row["split"] == args.split]
     positives = [row for row in rows if row["label"] == "positive"]
@@ -164,6 +205,7 @@ def main():
         "manifest_sha256": sha256(args.manifest),
         "split": args.split,
         "threshold_selection": "validation sweep; never tune on test" if args.split == "validation" else "provided from validation",
+        "test_release_sha256": sha256(args.test_release) if test_release is not None else None,
         "cooldown_seconds": cooldown,
         "min_consecutive_frames": min_frames,
         "streaming_stride_seconds": stride,

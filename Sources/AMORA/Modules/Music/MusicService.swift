@@ -204,6 +204,7 @@ final class MusicService {
     }
 
     private var pollTimer: Timer?
+    private var currentPollInterval: TimeInterval = 25.0
     private var browserStateObserver: NSObjectProtocol?
     /// Suppresses an event on the very first poll so we don't greet music that
     /// was already playing before AMORA launched.
@@ -286,13 +287,32 @@ final class MusicService {
         checkCurrentTrack()
     }
 
-    func startPolling() {
+    func startPolling(interval: TimeInterval? = nil) {
+        let resolvedInterval = interval ?? ((isPlaying || WindowManager.shared.isQuickPanelVisible || WindowManager.shared.isDashboardVisible) ? 5.0 : 25.0)
+        currentPollInterval = resolvedInterval
         pollTimer?.invalidate()
-        pollTimer = Timer.scheduledTimer(withTimeInterval: 3.5, repeats: true) { [weak self] _ in
+        pollTimer = Timer.scheduledTimer(withTimeInterval: resolvedInterval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
-                self?.refreshAppleMusicTrack()
-                self?.checkCurrentTrack()
+                guard let self else { return }
+                // Only spawn AppleScript track refresh when music is playing or island UI is visible;
+                // idle background state relies on DistributedNotificationCenter push events.
+                if self.isPlaying || WindowManager.shared.isQuickPanelVisible || WindowManager.shared.isDashboardVisible {
+                    self.refreshAppleMusicTrack()
+                }
+                self.checkCurrentTrack()
             }
+        }
+    }
+
+    func updatePollingForVisibilityChange(visible: Bool) {
+        guard NSClassFromString("XCTestCase") == nil else { return }
+        if visible {
+            refreshAppleMusicTrack()
+            checkCurrentTrack()
+        }
+        let targetInterval: TimeInterval = (visible || isPlaying) ? 5.0 : 25.0
+        if abs(targetInterval - currentPollInterval) > 0.5 || pollTimer == nil {
+            startPolling(interval: targetInterval)
         }
     }
 
@@ -426,6 +446,16 @@ final class MusicService {
 
         if source != .none {
             unavailableMessage = nil
+        }
+
+        if isPlaying != wasPlaying {
+            AMORARobot.shared.refreshAnimationLoopState()
+            if NSClassFromString("XCTestCase") == nil {
+                let targetInterval: TimeInterval = (isPlaying || WindowManager.shared.isQuickPanelVisible || WindowManager.shared.isDashboardVisible) ? 5.0 : 25.0
+                if abs(targetInterval - currentPollInterval) > 0.5 {
+                    startPolling(interval: targetInterval)
+                }
+            }
         }
 
         // Emit personality events

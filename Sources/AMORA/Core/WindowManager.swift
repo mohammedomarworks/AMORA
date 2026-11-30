@@ -363,6 +363,7 @@ final class WindowManager {
         AppState.shared.stateManager.transition(to: .expanded)
         AMORAContext.shared.beginInteraction()
         AMORAEventCenter.shared.emit(.opened)
+        updateServiceCadencesForVisibility()
 
         let targetRect = quickFrame(on: screen)
         if window.frame != targetRect {
@@ -388,6 +389,7 @@ final class WindowManager {
         AppState.shared.stateManager.transition(to: .expanded)
         AMORAContext.shared.beginInteraction()
         AMORAEventCenter.shared.emit(.opened)
+        updateServiceCadencesForVisibility()
 
         let targetRect = workspaceFrame(on: screen)
         if window.frame != targetRect {
@@ -408,17 +410,23 @@ final class WindowManager {
         IslandModel.shared.targetState = .quick
         AppState.shared.isDashboardOpen = false
         AppState.shared.isQuickPanelOpen = true
+        updateServiceCadencesForVisibility()
         animateIsland(to: 1.0)
     }
 
     /// State 1: Collapsed physical notch
     func collapseIsland() {
+        VoiceCommandService.shared.stopListening()
+        AmoraSpeechSynthesisService.shared.stop()
+        WakeWordService.shared.handleNotchDismissed(cooldownSeconds: 3.0)
+
         guard islandWindow != nil else {
             AppState.shared.isQuickPanelOpen = false
             AppState.shared.isDashboardOpen = false
             IslandModel.shared.displayState = .collapsed
             IslandModel.shared.targetState = .collapsed
             IslandModel.shared.expansion = 0.0
+            updateServiceCadencesForVisibility()
             return
         }
         islandWindow?.makeFirstResponder(nil)
@@ -429,6 +437,16 @@ final class WindowManager {
         AMORAContext.shared.endInteraction()
         AMORAEventCenter.shared.emit(.closed)
         animateIsland(to: 0.0)
+    }
+
+    private func updateServiceCadencesForVisibility() {
+        let isAnyExpanded = IslandModel.shared.targetState != .collapsed || IslandModel.shared.isExpanded
+        let isDashboard = IslandModel.shared.targetState == .workspace || AppState.shared.isDashboardOpen
+        SystemMonitorService.shared.setDashboardActive(isDashboard)
+        BatteryService.shared.setIslandVisible(isAnyExpanded)
+        ClipboardService.shared.setIslandVisible(isAnyExpanded)
+        MusicService.shared.updatePollingForVisibilityChange(visible: isAnyExpanded)
+        AMORARobot.shared.refreshAnimationLoopState()
     }
 
     // MARK: - Spring morph driver
@@ -539,6 +557,7 @@ final class WindowManager {
             AppState.shared.stateManager.resetToIdle()
             islandWindow?.setFrame(collapsedFrame(on: screen), display: true)
         }
+        updateServiceCadencesForVisibility()
     }
 
     // MARK: - Click-outside + Keyboard / Scroll Monitors

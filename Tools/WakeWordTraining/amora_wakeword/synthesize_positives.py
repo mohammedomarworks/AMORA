@@ -18,7 +18,7 @@ from pathlib import Path
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--adapter", required=True, help="Python import path, e.g. my_tts_adapter:synthesize")
-    parser.add_argument("--voices", required=True, help="JSON list with voice_id, speaker_id, source, license")
+    parser.add_argument("--voices", required=True, help="JSON list with voice_id, source_group_id, source, license")
     parser.add_argument("--output", default="data/generated-positive")
     parser.add_argument("--manifest", default="data/positives.csv")
     parser.add_argument("--rates", default="0.85,1.0,1.15")
@@ -39,7 +39,7 @@ def main():
     seen_hashes = set()
     exact_duplicates = 0
     for voice in voices:
-        for field in ("voice_id", "speaker_id", "source", "license", "license_url", "license_reviewed"):
+        for field in ("voice_id", "source", "license", "license_url", "license_reviewed"):
             if not voice.get(field):
                 raise ValueError("Every voice needs %s" % field)
         if str(voice["license_reviewed"]).lower() not in ("yes", "true", "approved"):
@@ -64,8 +64,12 @@ def main():
                         exact_duplicates += 1
                     seen_hashes.add(clip_hash)
                     rows.append({
-                        "path": os.path.relpath(str(path), str(Path(args.manifest).resolve().parent)), "label": "positive", "category": "positive", "speaker_id": voice["speaker_id"],
+                        "path": os.path.relpath(str(path), str(Path(args.manifest).resolve().parent)), "label": "positive", "category": "positive", "speaker_id": "",
                         "source": voice["source"], "license": voice["license"], "license_url": voice["license_url"],
+                        "source_url": voice.get("source_url", voice["license_url"]),
+                        "source_group_id": voice.get("source_group_id", "kokoro-voice:%s" % voice["voice_id"]),
+                        "source_asset_id": filename,
+                        "attribution": voice.get("attribution", voice["source"]),
                         "license_reviewed": voice["license_reviewed"],
                         "tts_engine": voice.get("tts_engine", "unspecified"),
                         "tts_engine_version": voice.get("tts_engine_version", "unspecified"),
@@ -75,7 +79,7 @@ def main():
                     })
     manifest = Path(args.manifest).resolve()
     manifest.parent.mkdir(parents=True, exist_ok=True)
-    fields = ["path", "label", "category", "speaker_id", "source", "license", "license_url", "license_reviewed", "event_start_seconds", "tts_engine", "tts_engine_version", "tts_model_revision", "tts_rate", "pitch_semitones", "synthesis_seed"]
+    fields = ["path", "label", "category", "speaker_id", "source_group_id", "source", "source_url", "source_asset_id", "attribution", "license", "license_url", "license_reviewed", "event_start_seconds", "tts_engine", "tts_engine_version", "tts_model_revision", "tts_rate", "pitch_semitones", "synthesis_seed"]
     with manifest.open("w", newline="", encoding="utf-8") as stream:
         import csv
         writer = csv.DictWriter(stream, fieldnames=fields)
