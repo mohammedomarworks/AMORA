@@ -16,6 +16,10 @@ final class RingAudioBuffer: @unchecked Sendable {
 
     func append(_ buffer: AVAudioPCMBuffer) {
         guard let copy = Self.copyBuffer(buffer) else { return }
+        appendCopied(copy)
+    }
+
+    func appendCopied(_ copy: AVAudioPCMBuffer) {
         let sampleRate = copy.format.sampleRate
         guard sampleRate > 0 else { return }
         let duration = Double(copy.frameLength) / sampleRate
@@ -52,7 +56,7 @@ final class RingAudioBuffer: @unchecked Sendable {
         return buffers.count
     }
 
-    private static func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+    static func copyBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
         guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameCapacity) else {
             return nil
         }
@@ -61,13 +65,26 @@ final class RingAudioBuffer: @unchecked Sendable {
         let channelCount = Int(buffer.format.channelCount)
         let frameLength = Int(buffer.frameLength)
 
-        if let src = buffer.floatChannelData, let dst = copy.floatChannelData {
+        if buffer.format.isInterleaved {
+            let srcList = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
+            let dstList = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+            for idx in 0..<min(srcList.count, dstList.count) {
+                let bytes = Int(min(srcList[idx].mDataByteSize, dstList[idx].mDataByteSize))
+                if let srcData = srcList[idx].mData, let dstData = dstList[idx].mData, bytes > 0 {
+                    memcpy(dstData, srcData, bytes)
+                }
+            }
+        } else if let src = buffer.floatChannelData, let dst = copy.floatChannelData {
             for ch in 0..<channelCount {
                 memcpy(dst[ch], src[ch], frameLength * MemoryLayout<Float>.size)
             }
         } else if let src = buffer.int16ChannelData, let dst = copy.int16ChannelData {
             for ch in 0..<channelCount {
                 memcpy(dst[ch], src[ch], frameLength * MemoryLayout<Int16>.size)
+            }
+        } else if let src = buffer.int32ChannelData, let dst = copy.int32ChannelData {
+            for ch in 0..<channelCount {
+                memcpy(dst[ch], src[ch], frameLength * MemoryLayout<Int32>.size)
             }
         }
         return copy

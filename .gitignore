@@ -1,20 +1,49 @@
+# Swift / Xcode / Build Outputs
 .build/
-.DS_Store
+build/
+*.app/
 AMORA.app/
-
-# Xcode & SwiftPM user state
+AMORA-*.app/
+/main
 .swiftpm/xcode/xcuserdata/
 **/xcuserdata/
 *.xcuserstate
 *.xcuserdatad/
+.DS_Store
 
-# Root compiled binary
-/main
-
-# Scratch directory (future files)
+# Scratch & Distribution Artifacts
 .work/
-
-# Distribution packages & archives
 dist/
 *.zip
 *.dmg
+*.tmp
+*parity*.json
+*review_queue*
+
+# WakeWord Training Private Data, Venvs & Large Checkpoints
+Tools/WakeWordTraining/data/
+Tools/WakeWordTraining/artifacts/
+Tools/WakeWordTraining/reports/
+Tools/WakeWordTraining/.venv/
+.venv/
+**/__pycache__/
+.pytest_cache/
+*.py[cod]
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.safetensors
+*.mlpackage/
+*.npy
+
+# Audio & Private Voice Recordings (except synthetic test fixture)
+*.wav
+!Tests/AMORATests/Fixtures/**/*.wav
+*.m4a
+*.aiff
+*.caf
+*.mp3
+
+# Node / Cloudflare Worker Dependencies
+node_modules/

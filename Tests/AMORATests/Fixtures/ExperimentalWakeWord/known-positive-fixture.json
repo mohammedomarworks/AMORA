@@ -1,0 +1,14 @@
+{
+  "fixture": "known-positive-validation-bf-emma.wav",
+  "source_split": "synthetic_validation_only",
+  "source_manifest_path": "Tools/WakeWordTraining/artifacts/experiments/amora-dc5220-onset-ablation-seed-20261101-04/data/experiment-manifest.csv",
+  "source_path": "Tools/WakeWordTraining/data/generated-positive/bf_emma-r0_85-p0_0-n0.wav",
+  "source_sha256": "83a6f179b5b50142d9d7590508f8475acbfd1ab125bdbfe6d435c836b699835a",
+  "sample_rate_hz": 24000,
+  "channels": 1,
+  "runtime_threshold": 0.93,
+  "expected_trigger_timestamp_seconds": 1.36,
+  "expected_trigger_score_pytorch": 0.9780614376068115,
+  "expected_max_score_pytorch": 0.9841168522834778,
+  "locked_test_split_accessed": false
+}

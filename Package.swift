@@ -26,6 +26,12 @@ let package = Package(
                 .product(name: "LlamaSwift", package: "llama.swift")
             ],
             path: "Sources/AMORA",
+            resources: [
+                .copy("Resources/AMORA-OnsetAligned-Temporal-Candidate.modelbundle"),
+                .copy("Resources/AMORA-HumanRobust-Temporal-Candidate.modelbundle"),
+                .copy("Resources/AMORA-Candidate07-Exploratory.modelbundle"),
+                .copy("Resources/AMORA-Candidate08-Clean4Spk.modelbundle")
+            ],
             swiftSettings: [
                 .unsafeFlags([
                     "-F", ".build/artifacts/llama.swift/llama-cpp/llama.xcframework/macos-arm64_x86_64",
@@ -45,6 +51,9 @@ let package = Package(
                 .product(name: "LlamaSwift", package: "llama.swift")
             ],
             path: "Tests/AMORATests",
+            resources: [
+                .copy("Fixtures/ExperimentalWakeWord")
+            ],
             swiftSettings: [
                 .unsafeFlags([
                     "-F", ".build/artifacts/llama.swift/llama-cpp/llama.xcframework/macos-arm64_x86_64",

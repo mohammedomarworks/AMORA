@@ -1,0 +1,6 @@
+audio_filename,speaker_id,session_id,phrase,microphone,distance,accent_language,background_condition,recorded_date,review_approved,event_start_seconds,consent_id,audio_sha256
+take-01.wav,,,,,,,,,,,,
+take-02.wav,,,,,,,,,,,,
+take-03.wav,,,,,,,,,,,,
+take-04.wav,,,,,,,,,,,,
+take-05.wav,,,,,,,,,,,,

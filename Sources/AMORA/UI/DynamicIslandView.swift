@@ -309,11 +309,17 @@ struct DynamicIslandView: View {
         ZStack(alignment: .top) {
             surface(shape: shape, size: size, bottomRadius: radius, e: e)
 
-            collapsedEyes(expansion: e)
+            if e < 0.25 {
+                collapsedEyes(expansion: e)
+            }
 
-            quickContent(expansion: e)
+            if e > 0.005 && e < 1.45 {
+                quickContent(expansion: e)
+            }
 
-            workspaceContent(expansion: e)
+            if e > 1.10 {
+                workspaceContent(expansion: e)
+            }
         }
         .frame(width: size.width, height: size.height, alignment: .top)
         .clipShape(shape)

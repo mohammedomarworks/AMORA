@@ -1,0 +1,11 @@
+{
+  "consent_id": "consent-REPLACE-WITH-RANDOM-ID",
+  "speaker_id": "spk-REPLACE-WITH-ASSIGNED-CODE",
+  "consented_at_utc": "YYYY-MM-DDTHH:MM:SSZ",
+  "recording": true,
+  "local_evaluation": true,
+  "internal_model_training": true,
+  "external_sharing": false,
+  "retention_until": "YYYY-MM-DD",
+  "consent_scope_version": "amora-remote-recording-v1"
+}

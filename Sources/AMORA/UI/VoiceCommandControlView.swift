@@ -150,6 +150,8 @@ struct VoiceCommandButton: View {
             }
         } else {
             Task {
+                WakeWordService.shared.prepareForVoiceCommandSession()
+                try? await Task.sleep(nanoseconds: 120_000_000)
                 await voice.startListening()
             }
         }
@@ -170,9 +172,9 @@ struct VoiceCommandListeningBanner: View {
                 AudioWaveformVisualizer(level: voice.audioLevel, accentColor: palette.accent)
                     .frame(width: 24, height: 14)
 
-                Text(voice.currentTranscript.isEmpty ? (voice.isWakeWordActivation ? "Listening… (Wake Word)" : "Listening for command…") : voice.currentTranscript)
+                Text(voice.displayTranscript.isEmpty ? (voice.isWakeWordActivation ? "Listening… (Wake Word)" : "Listening for command…") : voice.displayTranscript)
                     .font(.system(size: 11, weight: .medium, design: .rounded))
-                    .foregroundStyle(voice.currentTranscript.isEmpty ? .white.opacity(0.6) : .white)
+                    .foregroundStyle(voice.displayTranscript.isEmpty ? .white.opacity(0.6) : .white)
                     .lineLimit(1)
 
                 Spacer()

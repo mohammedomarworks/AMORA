@@ -9,6 +9,7 @@ final class CoreBotMilestoneIntegrationTests: XCTestCase {
         AmoraActionExecutionCoordinator.shared.reset()
         TimerService.shared.stopTimer()
         NotesService.shared.clearAll()
+        AssistantManager.shared.resetProviderToFactory()
         AssistantManager.shared.startNewConversation()
         PersonalityEngine.shared.resetForTesting()
         AMORARobot.shared.resetForTesting()
@@ -81,14 +82,14 @@ final class CoreBotMilestoneIntegrationTests: XCTestCase {
     func testRapidDuplicateSubmissionDebouncingWhileThinking() async throws {
         let assistant = AssistantManager.shared
         let slowProvider = MockSequentialAIProvider(response: #"{"type":"final_answer","answer":"Task finished."}"#)
-        slowProvider.simulatedDelayNanoseconds = 150_000_000 // 150ms
+        slowProvider.simulatedDelayNanoseconds = 350_000_000 // 350ms
         assistant.configure(provider: slowProvider)
 
         let settings = AISettingsSnapshot(enabled: true, provider: .local, model: "local", apiKey: nil)
 
         async let firstCall = assistant.submit("Tell me a story", settings: settings)
-        // Submit duplicate immediately
-        try? await Task.sleep(nanoseconds: 20_000_000) // 20ms
+        // Submit duplicate immediately while still thinking
+        try? await Task.sleep(nanoseconds: 25_000_000) // 25ms
         let secondCall = await assistant.submit("Tell me a story", settings: settings)
         let firstResult = await firstCall
 

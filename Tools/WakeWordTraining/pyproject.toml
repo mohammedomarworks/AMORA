@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools==75.8.2"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amora-wakeword-training"
+version = "0.1.0"
+description = "Reproducible custom AMORA keyword model training and evaluation"
+requires-python = ">=3.11,<3.12"
+dependencies = [
+  "numpy==1.26.4",
+  "scipy==1.15.3",
+  "soundfile==0.13.1",
+  "PyYAML==6.0.2",
+  "torch==2.7.1",
+  "coremltools==8.3.0",
+]
+
+[project.optional-dependencies]
+test = ["pytest==8.3.5"]
+tts = ["kokoro==0.9.4", "huggingface_hub==0.33.4"]
+
+[tool.setuptools.packages.find]
+include = ["amora_wakeword*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"

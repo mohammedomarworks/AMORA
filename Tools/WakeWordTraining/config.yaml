@@ -1,0 +1,33 @@
+project:
+  phrase: AMORA
+  seed: 1701
+  sample_rate_hz: 16000
+  clip_seconds: 1.28
+  split: {train: 0.80, validation: 0.10, test: 0.10}
+  human_acceptance_speaker_counts: {train: 20, validation: 10, test: 20}
+
+features:
+  n_fft: 512
+  window_samples: 400
+  hop_samples: 160
+  mel_bins: 40
+  min_frequency_hz: 60
+  max_frequency_hz: 7600
+
+model:
+  architecture: amora-cnn-small-v1
+  channels: [8, 16, 24]
+  dropout: 0.20
+
+training:
+  epochs: 40
+  batch_size: 64
+  learning_rate: 0.001
+  weight_decay: 0.0001
+  patience: 6
+
+evaluation:
+  thresholds: [0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90]
+  event_cooldown_seconds: 1.5
+  min_consecutive_frames: 2
+  streaming_stride_seconds: 0.08

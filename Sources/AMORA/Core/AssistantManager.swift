@@ -892,6 +892,10 @@ final class AssistantManager {
         AmoraActionExecutionCoordinator.shared.reset()
         conversation.reset()
         AmoraConversationContextManager.shared.reset()
+        lastSubmittedInput = nil
+        lastSubmittedTime = .distantPast
+        lastLoopResult = nil
+        lastError = nil
         response = nil
         state = .idle
         AMORAContext.shared.dismissAIResponse()

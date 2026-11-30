@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 
 /// Which event or emotion a sound belongs to.
 /// Standard UI events map to built-in macOS alert sounds, while mascot emotions
@@ -7,6 +8,7 @@ import AppKit
 public enum AMORASound: String, CaseIterable, Equatable, Sendable {
     case open, close, click, timerComplete, success, notification, pop
     case love, grumpy, excited, sad
+    case wakeChime
 
     var systemName: String {
         switch self {
@@ -21,13 +23,14 @@ public enum AMORASound: String, CaseIterable, Equatable, Sendable {
         case .grumpy:        return "Tink"
         case .excited:       return "Glass"
         case .sad:           return "Tink"
+        case .wakeChime:     return "Ping"
         }
     }
 
     /// Whether this sound uses AMORA's original synthesized acoustic engine.
     public var isSynthesizedEmotion: Bool {
         switch self {
-        case .love, .grumpy, .excited, .sad:
+        case .love, .grumpy, .excited, .sad, .wakeChime:
             return true
         default:
             return false
@@ -43,6 +46,8 @@ final class SoundService {
     static let shared = SoundService()
 
     private var cachedSynthesizedData: [AMORASound: Data] = [:]
+    private var retainedAudioPlayers: [AMORASound: AVAudioPlayer] = [:]
+    private var cachedAlertSounds: [String: NSSound] = [:]
     private var lastPlayedTimes: [AMORASound: Date] = [:]
     private let cooldownThreshold: TimeInterval = 0.30
 
@@ -50,12 +55,19 @@ final class SoundService {
         prewarmSynthesizedSounds()
     }
 
-    /// Pre-synthesizes emotion audio data in-memory for instant, zero-latency playback.
+    /// Pre-synthesizes emotion audio data in-memory and retains ready-to-play AVAudioPlayer instances
+    /// to eliminate zero-latency playback delays and prevent reinitializing audio hardware sessions on every chime.
     private func prewarmSynthesizedSounds() {
-        cachedSynthesizedData[.love] = Self.generateLoveAudioData()
-        cachedSynthesizedData[.grumpy] = Self.generateGrumpyAudioData()
-        cachedSynthesizedData[.excited] = Self.generateExcitedAudioData()
-        cachedSynthesizedData[.sad] = Self.generateSadAudioData()
+        let sounds: [AMORASound] = [.love, .grumpy, .excited, .sad, .wakeChime]
+        for sound in sounds {
+            if let data = audioData(for: sound) {
+                cachedSynthesizedData[sound] = data
+                if let player = try? AVAudioPlayer(data: data) {
+                    player.prepareToPlay()
+                    retainedAudioPlayers[sound] = player
+                }
+            }
+        }
     }
 
     /// Returns synthesized WAV audio data for test inspection or direct playback.
@@ -65,11 +77,12 @@ final class SoundService {
         }
         let generated: Data?
         switch sound {
-        case .love:    generated = Self.generateLoveAudioData()
-        case .grumpy:  generated = Self.generateGrumpyAudioData()
-        case .excited: generated = Self.generateExcitedAudioData()
-        case .sad:     generated = Self.generateSadAudioData()
-        default:       generated = nil
+        case .love:      generated = Self.generateLoveAudioData()
+        case .grumpy:    generated = Self.generateGrumpyAudioData()
+        case .excited:   generated = Self.generateExcitedAudioData()
+        case .sad:       generated = Self.generateSadAudioData()
+        case .wakeChime: generated = Self.generateWakeChimeAudioData()
+        default:         generated = nil
         }
         if let gen = generated {
             cachedSynthesizedData[sound] = gen
@@ -97,16 +110,34 @@ final class SoundService {
         let volume = Float(max(0.0, min(1.0, settings.soundVolume)))
         guard volume > 0 else { return }
 
-        if sound.isSynthesizedEmotion, let data = audioData(for: sound) {
-            if let ns = NSSound(data: data) {
-                ns.volume = volume
-                ns.play()
+        if sound.isSynthesizedEmotion {
+            if let player = retainedAudioPlayers[sound] {
+                player.volume = volume
+                player.currentTime = 0
+                player.play()
+                return
+            } else if let data = audioData(for: sound), let player = try? AVAudioPlayer(data: data) {
+                player.prepareToPlay()
+                retainedAudioPlayers[sound] = player
+                player.volume = volume
+                player.play()
                 return
             }
         }
 
-        // Fallback to system alert sound
-        if let ns = NSSound(named: NSSound.Name(sound.systemName)) {
+        // Fallback to cached system alert sound
+        let sysName = sound.systemName
+        let ns: NSSound?
+        if let cached = cachedAlertSounds[sysName] {
+            ns = cached
+        } else if let loaded = NSSound(named: NSSound.Name(sysName)) {
+            cachedAlertSounds[sysName] = loaded
+            ns = loaded
+        } else {
+            ns = nil
+        }
+
+        if let ns {
             ns.volume = volume
             ns.play()
         }
@@ -252,6 +283,37 @@ final class SoundService {
             let envelope = sin(min(1.0, t / 0.035) * .pi / 2.0) * pow(max(0.0, 1.0 - progress), 1.15)
             let wave = sin(2.0 * .pi * freq * t) * 0.70 + sin(4.0 * .pi * freq * t) * 0.15
             samples[i] = Float(wave * envelope * 0.40)
+        }
+
+        return createWAV(sampleRate: sampleRate, samples: samples)
+    }
+
+    /// Siri-like wake chime: Subtle, crisp two-tone ascending bell arpeggio (F#5 739.99Hz -> B5 987.77Hz)
+    /// with soft bell harmonics and gentle exponential decay.
+    static func generateWakeChimeAudioData() -> Data {
+        let sampleRate = 44100
+        let duration = 0.24
+        let totalSamples = Int(Double(sampleRate) * duration)
+        var samples = [Float](repeating: 0, count: totalSamples)
+
+        let notes: [(freq: Double, start: Double, end: Double)] = [
+            (739.99, 0.00, 0.12), // F#5
+            (987.77, 0.05, 0.24)  // B5
+        ]
+
+        for note in notes {
+            let startIdx = Int(note.start * Double(sampleRate))
+            let endIdx = min(totalSamples, Int(note.end * Double(sampleRate)))
+            let noteDuration = note.end - note.start
+
+            for i in startIdx..<endIdx {
+                let t = Double(i - startIdx) / Double(sampleRate)
+                let envelope = sin(min(1.0, t / 0.006) * .pi / 2.0) * exp(-t * 9.0 / noteDuration)
+                let wave = sin(2.0 * .pi * note.freq * t) * 0.72
+                    + sin(4.0 * .pi * note.freq * t) * 0.20
+                    + sin(6.0 * .pi * note.freq * t) * 0.05
+                samples[i] += Float(wave * envelope * 0.45)
+            }
         }
 
         return createWAV(sampleRate: sampleRate, samples: samples)

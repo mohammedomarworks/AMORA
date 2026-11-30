@@ -7,6 +7,7 @@ protocol AmoraWakeWordEngine: AnyObject {
     var isListening: Bool { get }
     var engineName: String { get }
     var wakePhrase: String { get }
+    var sensitivity: Double { get set }
 
     func start(
         onWakeWordDetected: @escaping @MainActor (WakeWordDetectionResult) -> Void,
@@ -16,23 +17,34 @@ protocol AmoraWakeWordEngine: AnyObject {
     func stop()
     func pause()
     func resume()
+    func flushBuffers(cooldownSeconds: Double)
 }
 
-// MARK: - Native On-Device Acoustic Keyword Spotter for "AMORA"
+extension AmoraWakeWordEngine {
+    func flushBuffers(cooldownSeconds: Double = 3.0) {}
+}
+
+// MARK: - Experimental On-Device Acoustic Heuristic for "AMORA"
 
 @MainActor
 final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
-    let engineName: String = "Native Acoustic (On-Device)"
+    let engineName: String = "Native Acoustic (Experimental)"
     let wakePhrase: String = "AMORA"
 
     private var audioEngine: AVAudioEngine?
-    private let ringBuffer = RingAudioBuffer(maxDurationSeconds: 2.5)
+    // Keep enough local history for the wake phrase and the start of a longer
+    // command spoken in one breath while the speech recognizer is being created.
+    private let ringBuffer = RingAudioBuffer(maxDurationSeconds: 5.0)
 
     private(set) var isListening: Bool = false
     private var isPaused: Bool = false
+    var sensitivity: Double = 0.7
+    private var usesTestAudioStub = false
 
     private var onWakeWordDetectedHandler: (@MainActor (WakeWordDetectionResult) -> Void)?
     private var onErrorHandler: (@MainActor (Error) -> Void)?
+    /// Optional read-only observer used only when the explicit experimental shadow flag is set.
+    var shadowAudioBufferObserver: (@MainActor (AVAudioPCMBuffer) -> Void)?
 
     // Acoustic contour state machine for "A-MO-RA"
     private var recognitionState: Int = 0
@@ -44,7 +56,7 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
     private var speechFramesCount: Int = 0
 
     var isAvailable: Bool {
-        true // Always available natively on Apple Silicon with macOS 14+
+        ProcessInfo.processInfo.operatingSystemVersion.majorVersion >= 13
     }
 
     init() {}
@@ -59,12 +71,19 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         self.onErrorHandler = onError
         self.isPaused = false
         self.recognitionState = 0
+        self.usesTestAudioStub = NSClassFromString("XCTestCase") != nil
 
         // In test environments without interactive audio hardware, skip AVAudioEngine tap to prevent SIGABRT
-        if NSClassFromString("XCTestCase") != nil {
+        if usesTestAudioStub {
             isListening = true
             return
         }
+
+        try startAudioCapture()
+    }
+
+    private func startAudioCapture() throws {
+        guard audioEngine == nil else { return }
 
         let engine = AVAudioEngine()
         self.audioEngine = engine
@@ -76,15 +95,18 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
             throw WakeWordError.microphoneUnavailable
         }
 
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+        let tapHandler = Self.makeNonIsolatedTapHandler(ringBuffer: ringBuffer) { [weak self] copiedBuffer in
             guard let self else { return }
-            self.ringBuffer.append(buffer)
-
-            Task { @MainActor in
-                self.processAudioBuffer(buffer)
-            }
+            self.shadowAudioBufferObserver?(copiedBuffer)
+            self.processAudioBuffer(copiedBuffer)
         }
+        AudioTapBridge.installNonIsolatedTap(
+            on: inputNode,
+            bus: 0,
+            bufferSize: 1024,
+            format: format,
+            handler: tapHandler
+        )
 
         engine.prepare()
         do {
@@ -97,26 +119,66 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         }
     }
 
+    private nonisolated static func makeNonIsolatedTapHandler(
+        ringBuffer: RingAudioBuffer,
+        onBuffer: @escaping @MainActor @Sendable (AVAudioPCMBuffer) -> Void
+    ) -> @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void {
+        return { buffer, _ in
+            guard let copy = RingAudioBuffer.copyBuffer(buffer) else { return }
+            ringBuffer.appendCopied(copy)
+            let box = SendablePCMBufferBox(buffer: copy)
+            Task { @MainActor in
+                onBuffer(box.buffer)
+            }
+        }
+    }
+
     func stop() {
+        stopAudioCapture()
+        onWakeWordDetectedHandler = nil
+        onErrorHandler = nil
+        shadowAudioBufferObserver = nil
+        ringBuffer.clear()
+        recognitionState = 0
+        usesTestAudioStub = false
+    }
+
+    private func stopAudioCapture() {
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            engine.reset()
+            // Do NOT call engine.reset() - disrupts shared CoreAudio HAL output unit and mutes Mac speakers
         }
         audioEngine = nil
         isListening = false
-        isPaused = false
-        ringBuffer.clear()
-        recognitionState = 0
     }
 
     func pause() {
         isPaused = true
+        stopAudioCapture()
+        ringBuffer.clear()
+        recognitionState = 0
     }
 
     func resume() {
         isPaused = false
         recognitionState = 0
+        guard !isListening else { return }
+        if usesTestAudioStub {
+            isListening = true
+            return
+        }
+        do {
+            try startAudioCapture()
+        } catch {
+            onErrorHandler?(error)
+        }
+    }
+
+    func flushBuffers(cooldownSeconds: Double = 3.0) {
+        ringBuffer.clear()
+        recognitionState = 0
+        lastDetectionTime = Date()
     }
 
     // MARK: - Internal Acoustic Feature Analysis
@@ -146,7 +208,9 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         }
 
         // VAD Silence Gate: if below speech threshold, reset contour if quiet for > 400ms
-        let isSpeech = rms > max(0.012, noiseFloor * 2.2)
+        let normalizedSensitivity = min(1.0, max(0.1, sensitivity))
+        let speechThreshold = Float(0.027 - normalizedSensitivity * 0.014)
+        let isSpeech = rms > max(0.008, noiseFloor * Float(2.6 - normalizedSensitivity * 1.2))
         if !isSpeech {
             if now.timeIntervalSince(stateStartTime) > 0.4 {
                 recognitionState = 0
@@ -185,7 +249,7 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         // 3. Syllabic Pattern Matching for "A-MO-RA"
         // State 0 -> 1: Onset vowel "A" (open vowel, low+mid energy with low ZCR)
         if recognitionState == 0 {
-            if zcr > 0.03 && zcr < 0.28 && rms > 0.02 {
+            if zcr > 0.03 && zcr < 0.28 && rms > speechThreshold {
                 recognitionState = 1
                 stateStartTime = now
             }
@@ -194,7 +258,7 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         else if recognitionState == 1 {
             let elapsed = now.timeIntervalSince(stateStartTime)
             if elapsed >= 0.07 && elapsed <= 0.45 {
-                if (lowEnergy + midEnergy) > highEnergy * 0.8 && rms > 0.02 {
+                if (lowEnergy + midEnergy) > highEnergy * 0.8 && rms > speechThreshold {
                     recognitionState = 2
                     stateStartTime = now
                 }
@@ -206,7 +270,7 @@ final class NativeAcousticWakeWordEngine: AmoraWakeWordEngine {
         else if recognitionState == 2 {
             let elapsed = now.timeIntervalSince(stateStartTime)
             if elapsed >= 0.08 && elapsed <= 0.50 {
-                if zcr > 0.04 && rms > 0.025 {
+                if zcr > 0.04 && rms > speechThreshold {
                     // WAKE WORD DETECTED!
                     recognitionState = 0
                     lastDetectionTime = now
@@ -236,6 +300,7 @@ final class PorcupineWakeWordEngine: AmoraWakeWordEngine {
 
     var accessKey: String
     var keywordPath: String?
+    var sensitivity: Double = 0.7
 
     private(set) var isListening: Bool = false
     private var isPaused: Bool = false
@@ -246,27 +311,16 @@ final class PorcupineWakeWordEngine: AmoraWakeWordEngine {
     }
 
     var isAvailable: Bool {
-        !accessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        false // No Porcupine SDK is linked; credentials alone do not provide detection.
     }
 
     func start(
         onWakeWordDetected: @escaping @MainActor (WakeWordDetectionResult) -> Void,
         onError: @escaping @MainActor (Error) -> Void
     ) throws {
-        guard !accessKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw WakeWordError.porcupineUnconfigured(
-                "Picovoice AccessKey is missing. Obtain a free key from https://console.picovoice.ai/ and enter it in Settings > AI Assistant > Wake Word."
-            )
-        }
-
-        guard let path = keywordPath, !path.isEmpty, FileManager.default.fileExists(atPath: path) else {
-            throw WakeWordError.porcupineModelMissing(
-                "Custom 'AMORA' .ppn model file not found at the configured path. Train a free 'AMORA' model at https://console.picovoice.ai/ and provide the path in Settings, or use the Native On-Device engine."
-            )
-        }
-
-        isListening = true
-        isPaused = false
+        throw WakeWordError.engineNotAvailable(
+            "The Porcupine runtime is not included in this build. Selecting it cannot start wake detection."
+        )
     }
 
     func stop() {
@@ -289,6 +343,7 @@ final class PorcupineWakeWordEngine: AmoraWakeWordEngine {
 final class MockWakeWordEngine: AmoraWakeWordEngine {
     var engineName: String = "Mock Wake Word Engine"
     var wakePhrase: String = "AMORA"
+    var sensitivity: Double = 0.7
 
     var isAvailable: Bool = true
     var isListening: Bool = false

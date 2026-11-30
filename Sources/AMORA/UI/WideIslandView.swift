@@ -97,6 +97,13 @@ struct WideDynamicIslandContentView: View {
                 }
             }
         }
+        .onChange(of: VoiceCommandService.shared.isListening) { _, isListening in
+            if isListening {
+                withAnimation(.spring(response: 0.28, dampingFraction: 0.82)) {
+                    nav.navigateTo(.aiTalk)
+                }
+            }
+        }
     }
 }
 
@@ -153,6 +160,9 @@ struct AmoraCompanionPanel: View {
             case .idle, .thinking:
                 return "Taking care of that…"
             }
+        } else if VoiceCommandService.shared.isListening {
+            let transcript = VoiceCommandService.shared.displayTranscript
+            return transcript.isEmpty ? "Listening for your command…" : transcript
         } else if assistant.state == .thinking {
             return "Thinking it through…"
         } else if assistant.state == .responding, let resp = assistant.response, !resp.isEmpty {
@@ -216,6 +226,8 @@ struct AmoraCompanionPanel: View {
                 )
             } else if let suggestion = proactive.currentSuggestion {
                 AmoraAccessibleStatusBadge(text: suggestion.trigger.displayName, systemImage: "sparkles", tintColor: palette.accent)
+            } else if VoiceCommandService.shared.isListening {
+                AmoraAccessibleStatusBadge(text: "Listening", systemImage: "waveform", tintColor: .red)
             } else if assistant.state == .thinking {
                 AmoraAccessibleStatusBadge(text: "Thinking", systemImage: "sparkles", tintColor: palette.accent)
             } else if coordinator.state != .idle {

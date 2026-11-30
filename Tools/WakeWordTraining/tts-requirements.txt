@@ -1,0 +1,4 @@
+# Optional positive/hard-negative data synthesis environment add-on.
+# Install with requirements.txt inside the isolated Python 3.11 environment.
+kokoro==0.9.4
+huggingface_hub==0.33.4

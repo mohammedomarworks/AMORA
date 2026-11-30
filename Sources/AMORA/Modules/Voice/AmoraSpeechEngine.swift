@@ -23,9 +23,12 @@ protocol AmoraSpeechEngine: AnyObject {
 
     func stopListening()
     func cancelListening()
+    func restartRecognitionSession()
 }
 
 extension AmoraSpeechEngine {
+    func restartRecognitionSession() {}
+
     func startListening(
         preferOnDevice: Bool,
         onPartialResult: @escaping @MainActor (String) -> Void,
@@ -52,6 +55,14 @@ final class AppleSpeechEngine: AmoraSpeechEngine {
     private var speechRecognizer: SFSpeechRecognizer?
     private var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
     private var recognitionTask: SFSpeechRecognitionTask?
+
+    private var savedPartialHandler: (@MainActor (String) -> Void)?
+    private var savedFinalHandler: (@MainActor (String) -> Void)?
+    private var savedAudioLevelHandler: (@MainActor (Float) -> Void)?
+    private var savedErrorHandler: (@MainActor (Error) -> Void)?
+    private var preferOnDevice: Bool = false
+    private let levelRateLimiter = AudioCallbackRateLimiter(maxHz: 16.0)
+    private var requestRelay: SpeechRequestRelay?
 
     private(set) var isListening: Bool = false
 
@@ -147,6 +158,12 @@ final class AppleSpeechEngine: AmoraSpeechEngine {
             throw VoiceCommandError.recognizerUnavailable
         }
 
+        self.savedPartialHandler = onPartialResult
+        self.savedFinalHandler = onFinalResult
+        self.savedAudioLevelHandler = onAudioLevel
+        self.savedErrorHandler = onError
+        self.preferOnDevice = preferOnDevice
+
         let engine = AVAudioEngine()
         self.audioEngine = engine
 
@@ -159,9 +176,9 @@ final class AppleSpeechEngine: AmoraSpeechEngine {
 
         self.recognitionRequest = request
 
-        for buffer in initialBuffers {
-            request.append(buffer)
-        }
+        // Do NOT append raw initialBuffers from previous wake engine taps,
+        // because format/timestamp discontinuities between two AVAudioEngine taps
+        // cause SFSpeechRecognizer to immediately fail with kAFAssistantErrorDomain Code=1110 ("No speech detected").
 
         let inputNode = engine.inputNode
         let recordingFormat = inputNode.outputFormat(forBus: 0)
@@ -169,33 +186,78 @@ final class AppleSpeechEngine: AmoraSpeechEngine {
             throw VoiceCommandError.noAudioInputDevice
         }
 
-        inputNode.removeTap(onBus: 0)
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: recordingFormat) { buffer, _ in
-            request.append(buffer)
-            let level = Self.computeAudioLevel(buffer: buffer)
-            Task { @MainActor in
-                onAudioLevel(level)
-            }
+        levelRateLimiter.reset()
+        let relay = SpeechRequestRelay(limiter: levelRateLimiter)
+        relay.setRequest(request)
+        self.requestRelay = relay
+
+        let tapHandler = relay.makeTapHandler { [weak self] level in
+            guard let self, self.isListening else { return }
+            self.savedAudioLevelHandler?(level)
         }
+        AudioTapBridge.installNonIsolatedTap(
+            on: inputNode,
+            bus: 0,
+            bufferSize: 1024,
+            format: recordingFormat,
+            handler: tapHandler
+        )
 
         engine.prepare()
         try engine.start()
 
         isListening = true
 
-        self.recognitionTask = recognizer.recognitionTask(with: request) { result, error in
-            Task { @MainActor in
-                if let result {
-                    let formatted = result.bestTranscription.formattedString
-                    if result.isFinal {
-                        onFinalResult(formatted)
-                    } else {
-                        onPartialResult(formatted)
-                    }
+        self.recognitionTask = AudioTapBridge.startNonIsolatedRecognitionTask(
+            recognizer: recognizer,
+            request: request
+        ) { [weak self] payload in
+            guard let self, self.isListening else { return }
+            if let formatted = payload.transcript {
+                if payload.isFinal {
+                    self.savedFinalHandler?(formatted)
+                } else {
+                    self.savedPartialHandler?(formatted)
                 }
-                if let error {
-                    onError(error)
+            }
+            if let error = payload.rawError {
+                self.savedErrorHandler?(error)
+            }
+        }
+    }
+
+    /// Silently restarts the SFSpeechAudioBufferRecognitionRequest on the actively running AVAudioEngine
+    /// without tearing down or resetting CoreAudio hardware.
+    func restartRecognitionSession() {
+        guard isListening, let recognizer = speechRecognizer, recognizer.isAvailable else { return }
+        recognitionTask?.cancel()
+        recognitionTask = nil
+        requestRelay?.setRequest(nil)
+        recognitionRequest?.endAudio()
+        recognitionRequest = nil
+
+        let request = SFSpeechAudioBufferRecognitionRequest()
+        request.shouldReportPartialResults = true
+        if preferOnDevice && recognizer.supportsOnDeviceRecognition {
+            request.requiresOnDeviceRecognition = true
+        }
+        self.recognitionRequest = request
+        requestRelay?.setRequest(request)
+
+        self.recognitionTask = AudioTapBridge.startNonIsolatedRecognitionTask(
+            recognizer: recognizer,
+            request: request
+        ) { [weak self] payload in
+            guard let self, self.isListening else { return }
+            if let formatted = payload.transcript {
+                if payload.isFinal {
+                    self.savedFinalHandler?(formatted)
+                } else {
+                    self.savedPartialHandler?(formatted)
                 }
+            }
+            if let error = payload.rawError {
+                self.savedErrorHandler?(error)
             }
         }
     }
@@ -203,6 +265,7 @@ final class AppleSpeechEngine: AmoraSpeechEngine {
     func stopListening() {
         guard isListening else { return }
         isListening = false
+        requestRelay?.setRequest(nil)
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine?.stop()
         recognitionRequest?.endAudio()
@@ -214,28 +277,28 @@ final class AppleSpeechEngine: AmoraSpeechEngine {
     }
 
     private func cleanUp() {
+        requestRelay?.setRequest(nil)
+        requestRelay = nil
         if let engine = audioEngine {
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
-            engine.reset()
+            // Do NOT call engine.reset() - disrupts shared CoreAudio HAL output unit and mutes Mac speakers
         }
         audioEngine = nil
         recognitionRequest?.endAudio()
         recognitionRequest = nil
         recognitionTask?.cancel()
         recognitionTask = nil
+        savedPartialHandler = nil
+        savedFinalHandler = nil
+        savedAudioLevelHandler = nil
+        savedErrorHandler = nil
     }
 
     private static func computeAudioLevel(buffer: AVAudioPCMBuffer) -> Float {
         guard let channelData = buffer.floatChannelData?[0] else { return 0.0 }
         let frameLength = Int(buffer.frameLength)
-        guard frameLength > 0 else { return 0.0 }
-        var sum: Float = 0
-        for i in 0..<frameLength {
-            let sample = channelData[i]
-            sum += sample * sample
-        }
-        let rms = sqrt(sum / Float(frameLength))
+        let rms = ExperimentalWakeWordFrontend.fastRMS(channelData, count: frameLength)
         return min(1.0, max(0.0, rms * 4.5))
     }
 }
@@ -255,6 +318,7 @@ final class MockSpeechEngine: AmoraSpeechEngine {
     var wasStartCalled: Bool = false
     var wasStopCalled: Bool = false
     var wasCancelCalled: Bool = false
+    var restartSessionCount: Int = 0
     var lastPreferOnDevice: Bool?
     var lastInitialBuffers: [AVAudioPCMBuffer] = []
 
@@ -317,8 +381,11 @@ final class MockSpeechEngine: AmoraSpeechEngine {
         onAudioLevelHandler?(level)
     }
 
+    func restartRecognitionSession() {
+        restartSessionCount += 1
+    }
+
     func simulateError(_ error: Error) {
-        isListening = false
         onErrorHandler?(error)
     }
 }

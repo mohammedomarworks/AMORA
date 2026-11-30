@@ -1,0 +1,3 @@
+# Optional preparation dependencies for source-filtered MUSAN subset acquisition.
+huggingface-hub==0.33.4
+pyarrow==19.0.1
